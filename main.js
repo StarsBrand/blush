@@ -809,6 +809,7 @@ ipcMain.handle('backup-export', async () => {
   await fsp.writeFile(r.filePath, JSON.stringify({ blush: 1, at: Date.now(), state, config: { dirs: config.dirs, overrides: config.overrides, showOverrides: config.showOverrides } }, null, 1));
   return true;
 });
+ipcMain.handle('set-light', (_e, on) => { try { win.setTitleBarOverlay(on ? { color: '#fbf4f7', symbolColor: '#2b1620', height: 40 } : { color: '#0e0a0d', symbolColor: '#f6eef2', height: 40 }); } catch (e) {} return true; });
 ipcMain.handle('open-backups', async () => { const d = ud('backups'); fs.mkdirSync(d, { recursive: true }); await shell.openPath(d); return true; });
 ipcMain.handle('backup-import', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Restaurer une sauvegarde', filters: [{ name: 'Sauvegarde Blush', extensions: ['json'] }], properties: ['openFile'] });

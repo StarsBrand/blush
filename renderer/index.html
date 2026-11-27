@@ -79,6 +79,13 @@
     </div>
     <h4>Affichage</h4>
     <div class="toggle-row"><button class="switch" data-local="trailer" role="switch" aria-checked="true"><i></i></button><span>Bande-annonce automatique sur l’accueil</span></div>
+    <div class="toggle-row"><button class="switch" data-local="light" role="switch" aria-checked="false"><i></i></button><span>Thème clair</span></div>
+    <label>Taille des affiches</label>
+    <div class="seg" id="cardSize"><button data-cs="0.8">Compact</button><button data-cs="1">Normal</button><button data-cs="1.25">Grand</button></div>
+    <div class="toggle-row"><button class="switch" data-local="tilt" role="switch" aria-checked="true"><i></i></button><span>Affiches inclinées au survol</span></div>
+    <div class="toggle-row"><button class="switch" data-local="saver" role="switch" aria-checked="true"><i></i></button><span>Écran de veille avec les fonds de tes films (après 5 min d’inactivité)</span></div>
+    <div class="toggle-row"><button class="switch" data-local="fx" role="switch" aria-checked="true"><i></i></button><span>Décor de saison (neige en décembre, cœurs en février, Halloween)</span></div>
+    <div class="toggle-row"><button class="switch" data-local="intro" role="switch" aria-checked="true"><i></i></button><span>Animation du logo au lancement</span></div>
     <div class="toggle-row"><button class="switch" data-local="dyn" role="switch" aria-checked="true"><i></i></button><span>Couleur dynamique : les fiches et le lecteur prennent la teinte de l’affiche</span></div>
     <div class="toggle-row"><button class="switch" data-local="tv" role="switch" aria-checked="false"><i></i></button><span>Mode télé (gros éléments, navigation aux flèches)</span></div>
     <p class="web-only">Tu regardes Blush depuis un autre appareil. Les réglages avancés se font sur le PC.</p>
@@ -183,6 +190,7 @@
       <p class="olbl">Vitesse</p><div class="seg" id="oSpeed"></div>
       <p class="olbl">Luminosité</p><input type="range" id="oBright" min="0.6" max="1.4" step="0.05" aria-label="Luminosité">
       <div class="toggle-row"><button class="switch" id="oDialog" role="switch" aria-checked="false"><i></i></button><span>Dialogues renforcés</span></div>
+      <div class="toggle-row"><button class="switch" id="oCine" role="switch" aria-checked="false"><i></i></button><span>Mode cinéma (bords assombris, interface discrète)</span></div>
       <div class="toggle-row"><button class="switch" id="oAmb" role="switch" aria-checked="false"><i></i></button><span>Ambilight (halo de couleur)</span></div>
       <p class="olbl">Boucle de scène <b id="oLoopTx"></b></p><div class="seg"><button id="oLoopA">Début ici</button><button id="oLoopB">Fin ici</button><button id="oLoopX">Effacer</button></div>
       <p class="olbl">Décalage audio <b id="oAdTx">0 ms</b></p><div class="seg"><button id="oAdM5">−0,5 s</button><button id="oAdM1">−0,1 s</button><button id="oAd0">0</button><button id="oAdP1">+0,1 s</button><button id="oAdP5">+0,5 s</button></div>

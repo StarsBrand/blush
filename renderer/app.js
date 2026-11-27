@@ -309,6 +309,11 @@ function render() {
   const keep = {};
   $$('.row[data-row] .track').forEach(t => { keep[t.closest('.row').dataset.row] = t.scrollLeft; });
   const rows = $('#rows'), hero = $('#hero');
+  if (!loaded) {
+    hero.hidden = view !== 'home'; hero.innerHTML = '<div class="sk skhero" style="position:absolute;inset:0;border-radius:0"></div>';
+    rows.innerHTML = [0, 1, 2].map(() => '<div class="skrow"><div class="sk h"></div><div class="tr">' + '<div class="sk"></div>'.repeat(6) + '</div></div>').join('');
+    return;
+  }
   hero.hidden = !(view === 'home' && !query);
   if (query) {
     const hits = smartSearch(query);
@@ -570,7 +575,22 @@ function openShow(key, season) {
     }).join('') + '</div></div>';
   openSheet();
 }
-function openSheet() { $('#detail').classList.add('on'); $('#sheet').scrollTop = 0; focusFix(); }
+let ORI = null;
+document.addEventListener('click', e => { const c = e.target.closest('.card, .ctile, .plink'); if (c) { const r = c.getBoundingClientRect(); ORI = { x: r.left + r.width / 2, y: r.top + r.height / 2, t: Date.now() }; } }, true);
+function openSheet() {
+  const was = $('#detail').classList.contains('on'), sh = $('#sheet');
+  $('#detail').classList.add('on'); sh.scrollTop = 0; sh.style.setProperty('--py', '0px');
+  if (!was && ORI && Date.now() - ORI.t < 900 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const r = sh.getBoundingClientRect();
+    sh.style.transformOrigin = Math.round(ORI.x - r.left) + 'px ' + Math.round(ORI.y - r.top) + 'px';
+    sh.style.animation = 'none'; void sh.offsetWidth; sh.style.animation = 'zin .34s cubic-bezier(.2,.8,.2,1) both';
+  } else if (!was) sh.style.animation = '';
+  focusFix();
+}
+let pxT = 0;
+$('#sheet').addEventListener('scroll', () => { if (pxT) return; pxT = requestAnimationFrame(() => { pxT = 0; $('#sheet').style.setProperty('--py', $('#sheet').scrollTop + 'px'); }); }, { passive: true });
+let hyT = 0;
+window.addEventListener('scroll', () => { if (hyT) return; hyT = requestAnimationFrame(() => { hyT = 0; if (window.scrollY < 900) $('#hero').style.setProperty('--hy', window.scrollY + 'px'); }); }, { passive: true });
 function openFix(f, isShow) {
   current = f;
   const q0 = isShow ? f.name : f.ptitle;
@@ -615,20 +635,21 @@ function closeAll() { $$('.ov').forEach(o => { if (o.id !== 'profEdit' && o.id !
 // =====================================================================
 // Library scan
 // =====================================================================
-let scanning = false;
+let scanning = false, loaded = false;
 async function scan() {
   if (!api || scanning) return;
   scanning = true;
   try {
     const r = await api.scan();
-    if (!r.ok) { banner('Impossible de lire ta bibliothèque (' + r.error + ').', desk ? 'Réglages' : '', openSettings); return; }
+    if (!r.ok) { banner('Impossible de lire ta bibliothèque (' + r.error + ').', desk ? 'Réglages' : '', openSettings); if (!loaded) { loaded = true; render(); } return; }
     if (r.errors && r.errors.length && desk) banner('Dossier introuvable : ' + r.errors.join(', ') + '. Disque débranché ?', 'Réglages', openSettings); else banner('');
     dirs = r.dirs || dirs;
     Object.assign(metas, r.metas || {});
     Object.assign(showMetas, r.shows || {});
+    const firstLoad = !loaded; loaded = true;
     const nsig = r.films.map(f => f.path + f.poster + f.thumb + !!f.probe).sort().join('|');
     loadRatingStats();
-    if (nsig === sig) return;
+    if (nsig === sig) { if (firstLoad) render(); return; }
     const before = new Set(films.map(f => f.path));
     const firstScan = sig === null;
     films = r.films.map(f => Object.assign(f, parse(f.name)));
@@ -810,7 +831,7 @@ function showMsg(text) { $('#pMsgTx').textContent = text; $('#pMsg').hidden = fa
 function wake() {
   P.el.classList.remove('idle');
   clearTimeout(P.idleT);
-  P.idleT = setTimeout(() => { if (playing() && $('#pMsg').hidden && $$('.pmenu').every(m => m.hidden) && $('#pNext').hidden && $('#keys').hidden) P.el.classList.add('idle'); }, 2800);
+  P.idleT = setTimeout(() => { if (playing() && $('#pMsg').hidden && $$('.pmenu').every(m => m.hidden) && $('#pNext').hidden && $('#keys').hidden) P.el.classList.add('idle'); }, store.get('cine', false) ? 1400 : 2800);
 }
 function paintPlayer() {
   const d = dur(), t = Math.min(P.dragging !== false ? P.dragging : cur(), d || Infinity);
@@ -1024,6 +1045,7 @@ function buildOpts() {
   seg('#oFont', FONTS.map(s => [s[0], s[0]]), store.get('subFont', 'Standard'), 'sfont');
   seg('#oPos', POS.map(s => [s[0], s[0]]), store.get('subPos', 'Bas'), 'spos');
   $('#oAmb').setAttribute('aria-checked', String(!!store.get('amb', false)));
+  $('#oCine').setAttribute('aria-checked', String(!!store.get('cine', false)));
   const ab = P.ab || {}; $('#oLoopTx').textContent = ab.a == null ? '' : fmtTime(ab.a) + (ab.b != null ? ' → ' + fmtTime(ab.b) : ' → …');
   $('#oAdTx').textContent = (adOf(P.film) / 1000).toFixed(1).replace('.', ',') + ' s';
   $('#oBright').value = store.get('bright', 1);
@@ -1042,6 +1064,7 @@ $('#pOpts').addEventListener('click', e => {
   else if (b.dataset.sfont) { store.set('subFont', b.dataset.sfont); applyLook(); }
   else if (b.dataset.spos) { store.set('subPos', b.dataset.spos); applyLook(); }
   else if (b.id === 'oAmb') { store.set('amb', !store.get('amb', false)); applyAmb(); }
+  else if (b.id === 'oCine') { store.set('cine', !store.get('cine', false)); applyAmb(); }
   else if (b.id === 'oLoopA') { P.ab = { a: cur(), b: null }; drawMarks(); toast('Début de la boucle posé'); }
   else if (b.id === 'oLoopB') { if (!P.ab || P.ab.a == null) toast('Pose d’abord le début'); else if (cur() <= P.ab.a + 1) toast('Avance un peu avant de poser la fin'); else { P.ab.b = cur(); drawMarks(); toast('Boucle active'); } }
   else if (b.id === 'oLoopX') { P.ab = { a: null, b: null }; drawMarks(); }
@@ -1582,7 +1605,8 @@ $('#editMe').onclick = () => { if (me) { closeAll(); editProfile(me); } };
 // =====================================================================
 async function openSettings() {
   $('#settings').classList.add('on');
-  $$('[data-local]').forEach(b => b.setAttribute('aria-checked', String(!!store.get(b.dataset.local, b.dataset.local === 'trailer' || b.dataset.local === 'dyn'))));
+  $$('[data-local]').forEach(b => b.setAttribute('aria-checked', String(!!store.get(b.dataset.local, LOCAL_ON.includes(b.dataset.local)))));
+  $$('#cardSize [data-cs]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.cs) === store.get('cs', 1))));
   if (!desk) {
     if (!$('#remoteBtn')) { const b = document.createElement('button'); b.className = 'btn sec'; b.id = 'remoteBtn'; b.textContent = 'Télécommande du PC'; b.onclick = openRemote; $('#switchProfile').parentNode.prepend(b); }
     return;
@@ -1650,7 +1674,8 @@ if (desk) {
 $('#settings').addEventListener('click', async e => {
   const o = e.target.closest('[data-opt]'), l = e.target.closest('[data-local]'), rm = e.target.closest('[data-rmdir]'), od = e.target.closest('[data-opendir]');
   if (o) { const on = o.getAttribute('aria-checked') !== 'true'; await desk.setOption(o.dataset.opt, on); o.setAttribute('aria-checked', String(on)); }
-  if (l) { const on = l.getAttribute('aria-checked') !== 'true'; store.set(l.dataset.local, on); l.setAttribute('aria-checked', String(on)); if (l.dataset.local === 'tv') tvMode(); if (l.dataset.local === 'trailer' && !on) stopTrailer(); }
+  if (l) { const on = l.getAttribute('aria-checked') !== 'true'; store.set(l.dataset.local, on); l.setAttribute('aria-checked', String(on)); if (l.dataset.local === 'tv') tvMode(); if (l.dataset.local === 'trailer' && !on) stopTrailer(); if (l.dataset.local === 'light') applyLight(); if (l.dataset.local === 'tilt') applyTilt(); if (l.dataset.local === 'saver') saverArm(); if (l.dataset.local === 'fx') fxStart(); }
+  const cz = e.target.closest('[data-cs]'); if (cz) { store.set('cs', Number(cz.dataset.cs)); applyCardSize(); $$('#cardSize [data-cs]').forEach(b => b.setAttribute('aria-pressed', String(b === cz))); }
   if (rm) { dirs = await desk.removeDir(rm.dataset.rmdir); sig = null; await scan(); openSettings(); }
   if (od) desk.openFolder(od.dataset.opendir);
 });
@@ -1704,7 +1729,7 @@ function focusFix() { if (document.body.classList.contains('tv') && (!document.a
 // =====================================================================
 const ambCtx = $('#amb').getContext('2d', { alpha: false });
 const ambOn = () => !!store.get('amb', false) && !P.cast;
-function applyAmb() { P.el.classList.toggle('ambi', ambOn()); ambDraw(); }
+function applyAmb() { P.el.classList.toggle('ambi', ambOn()); P.el.classList.toggle('cine', !!store.get('cine', false)); ambDraw(); }
 function ambDraw() { if (!ambOn() || !P.film || P.v.readyState < 2) return; try { ambCtx.drawImage(P.v, 0, 0, 48, 27); } catch (e) {} }
 setInterval(() => { if (!P.v.paused) ambDraw(); }, 250);
 ['seeked', 'loadeddata'].forEach(ev => P.v.addEventListener(ev, ambDraw));
@@ -1716,10 +1741,10 @@ function imgPath(f) {
 }
 function tint(el, f) {
   const id = (el._tint = (el._tint || 0) + 1);
-  el.style.removeProperty('--pink'); el.style.removeProperty('--soft');
+  el.style.removeProperty('--pink'); el.style.removeProperty('--soft'); el.style.removeProperty('--tx');
   if (!store.get('dyn', true) || !api || !api.accent || !f) return;
   const p = imgPath(f); if (!p) return;
-  api.accent(p).then(c => { if (c && el._tint === id) { el.style.setProperty('--pink', c.pink); el.style.setProperty('--soft', c.soft); } }).catch(() => {});
+  api.accent(p).then(c => { if (c && el._tint === id) { el.style.setProperty('--pink', c.pink); el.style.setProperty('--soft', c.soft); const h = /hsl\((\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)%/.exec(c.pink); if (h && document.documentElement.classList.contains('light')) el.style.setProperty('--tx', 'hsl(' + h[1] + ' ' + h[2] + '% 38%)'); } }).catch(() => {});
 }
 
 // =====================================================================
@@ -1831,6 +1856,110 @@ $('#duo').addEventListener('click', e => {
     $('#duoWin').innerHTML = '<p class="duoturn" style="text-align:center;margin-top:16px">Ce soir, ce sera :</p><div class="pkone" style="max-width:240px;margin:0 auto">' + card(f) + '</div>';
   } else if (b.dataset.id || b.dataset.show) $('#duo').classList.remove('on');
 });
+
+
+// =====================================================================
+// Look and feel: light theme, poster size, tilt, screensaver, seasonal decor, launch animation
+// =====================================================================
+const LOCAL_ON = ['trailer', 'dyn', 'tilt', 'saver', 'fx', 'intro'];
+function applyLight() { const on = !!store.get('light', false); document.documentElement.classList.toggle('light', on); try { if (desk && desk.setLight) desk.setLight(on); } catch (e) {} const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = on ? '#fbf4f7' : '#0e0a0d'; }
+function applyCardSize() { document.documentElement.style.setProperty('--cs', String(store.get('cs', 1))); }
+function applyTilt() { document.body.classList.toggle('tilt', store.get('tilt', true) && !matchMedia('(prefers-reduced-motion: reduce)').matches); }
+document.addEventListener('mousemove', e => {
+  if (!document.body.classList.contains('tilt')) return;
+  const a = e.target.closest && e.target.closest('.card .art'); if (!a) return;
+  const r = a.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+  a.style.setProperty('--ry', (x * 9).toFixed(2) + 'deg'); a.style.setProperty('--rx', (-y * 9).toFixed(2) + 'deg');
+});
+document.addEventListener('mouseout', e => { const a = e.target.closest && e.target.closest('.card .art'); if (a && !a.contains(e.relatedTarget)) { a.style.removeProperty('--rx'); a.style.removeProperty('--ry'); } });
+
+// --- screensaver with the backdrops of the library
+const SAVER = { t: 0, on: false, at: 0, armedAt: 0, i: 0, loop: 0, list: [] };
+function saverArm() {
+  clearTimeout(SAVER.t); SAVER.armedAt = Date.now();
+  if (SAVER.on || !store.get('saver', true)) return;
+  SAVER.t = setTimeout(saverStart, store.get('saverMin', 5) * 60000);
+}
+function saverStart() {
+  if (!me || P.film || !$('#player').hidden || document.hidden || !$('#who').hidden || $$('.ov.on').length) { saverArm(); return; }
+  const items = [...movies, ...shows.map(sh => sh.eps[0])].map(f => { const m = f.ep ? showMeta(f.ep.key) : meta(f); return m && (m.backdropHd || m.backdrop) ? { src: URLS.file(m.backdropHd || m.backdrop), title: f.ep ? showTitle(showOf(f.ep.key)) : T(f), sub: f.ep ? 'Série' : [Y(f), m.genres && m.genres[0]].filter(Boolean).join(' · ') } : null; }).filter(Boolean);
+  if (!items.length) { SAVER.t = setTimeout(saverStart, 10 * 60000); return; }
+  for (let i = items.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [items[i], items[j]] = [items[j], items[i]]; }
+  SAVER.list = items; SAVER.i = 0; SAVER.on = true; SAVER.at = Date.now();
+  let el = $('#saver');
+  if (!el) { el = document.createElement('div'); el.id = 'saver'; el.innerHTML = '<div class="sv"></div><div class="sv"></div><div class="svc"></div><div class="svt"><h2></h2><p></p></div>'; document.body.appendChild(el); }
+  el.classList.add('on'); saverShow();
+  SAVER.loop = setInterval(saverShow, 9000);
+}
+function saverShow() {
+  const el = $('#saver'); if (!el || !SAVER.on) return;
+  const it = SAVER.list[SAVER.i++ % SAVER.list.length], layers = el.querySelectorAll('.sv'), next = layers[0].classList.contains('on') ? layers[1] : layers[0], prev = next === layers[0] ? layers[1] : layers[0];
+  next.style.backgroundImage = 'url("' + it.src.replace(/"/g, '%22') + '")';
+  next.classList.remove('on'); void next.offsetWidth; next.classList.add('on'); prev.classList.remove('on');
+  el.querySelector('h2').textContent = it.title; el.querySelector('.svt p').textContent = it.sub;
+  el.querySelector('.svc').textContent = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+}
+function saverStop() {
+  if (!SAVER.on) return;
+  SAVER.on = false; clearInterval(SAVER.loop); const el = $('#saver'); if (el) el.classList.remove('on');
+  saverArm();
+}
+['mousemove', 'keydown', 'mousedown', 'touchstart', 'wheel'].forEach(ev => window.addEventListener(ev, e => {
+  if (SAVER.on) { if (Date.now() - SAVER.at > 800) { saverStop(); e.stopPropagation(); if (ev !== 'mousemove') e.preventDefault(); } return; }
+  if (Date.now() - SAVER.armedAt > 1000) saverArm();
+}, { capture: true, passive: false }));
+
+// --- seasonal decor (snow in December, hearts around 14 February, embers at Halloween)
+function season() {
+  const o = store.get('fxForce', ''); if (o) return o;
+  const d = new Date(), m = d.getMonth() + 1, day = d.getDate();
+  if (m === 12 || (m === 1 && day <= 3)) return 'snow';
+  if (m === 2 && day >= 10 && day <= 15) return 'hearts';
+  if ((m === 10 && day >= 24) || (m === 11 && day === 1)) return 'embers';
+  return '';
+}
+const FX = { c: null, ctx: null, ps: [], kind: '', raf: 0, last: 0 };
+function fxStart() {
+  const kind = store.get('fx', true) ? season() : '';
+  FX.kind = kind; cancelAnimationFrame(FX.raf);
+  if (!kind || matchMedia('(prefers-reduced-motion: reduce)').matches) { if (FX.c) FX.c.remove(); FX.c = null; return; }
+  if (!FX.c) { FX.c = document.createElement('canvas'); FX.c.id = 'fx'; FX.c.setAttribute('aria-hidden', 'true'); document.body.appendChild(FX.c); FX.ctx = FX.c.getContext('2d'); }
+  const size = () => { FX.c.width = innerWidth; FX.c.height = innerHeight; };
+  size(); window.addEventListener('resize', size);
+  FX.ps = Array.from({ length: kind === 'hearts' ? 26 : 46 }, () => fxMake(true));
+  const tick = t => {
+    FX.raf = requestAnimationFrame(tick);
+    if (t - FX.last < 33) return; FX.last = t;
+    const ctx = FX.ctx; ctx.clearRect(0, 0, FX.c.width, FX.c.height);
+    if (document.hidden || !$('#player').hidden || SAVER.on) return;
+    for (const p of FX.ps) {
+      p.ph += 0.02; p.x += Math.sin(p.ph) * p.sw + p.vx; p.y += p.vy;
+      if (p.y > FX.c.height + 20 || p.y < -30) Object.assign(p, fxMake(false, p.vy < 0));
+      ctx.globalAlpha = p.a; ctx.fillStyle = p.col;
+      if (kind === 'hearts') { const s = p.r; ctx.save(); ctx.translate(p.x, p.y); ctx.beginPath(); ctx.moveTo(0, s * .35); ctx.bezierCurveTo(-s, -s * .5, -s * .45, -s * 1.1, 0, -s * .45); ctx.bezierCurveTo(s * .45, -s * 1.1, s, -s * .5, 0, s * .35); ctx.fill(); ctx.restore(); }
+      else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.283); ctx.fill(); }
+    }
+    ctx.globalAlpha = 1;
+  };
+  FX.raf = requestAnimationFrame(tick);
+}
+function fxMake(anywhere, up) {
+  const k = FX.kind, w = innerWidth, h = innerHeight, rise = k === 'embers';
+  return { x: Math.random() * w, y: anywhere ? Math.random() * h : (rise ? h + 10 : -10), ph: Math.random() * 6.28, sw: k === 'snow' ? 0.5 : 0.35, vx: (Math.random() - .5) * .3,
+    vy: rise ? -(0.5 + Math.random() * 1.1) : (k === 'hearts' ? 0.5 + Math.random() * 0.9 : 0.7 + Math.random() * 1.4),
+    r: k === 'hearts' ? 7 + Math.random() * 9 : k === 'embers' ? 1.5 + Math.random() * 2.5 : 1.2 + Math.random() * 2.8,
+    a: k === 'snow' ? 0.35 + Math.random() * .5 : 0.3 + Math.random() * .45,
+    col: k === 'snow' ? '#ffffff' : k === 'hearts' ? (Math.random() < .5 ? '#ff5fa2' : '#ffc2dc') : (Math.random() < .5 ? '#ff8a3d' : '#a77bff') };
+}
+
+// --- launch animation (once per start of the app)
+(function intro() {
+  if (!store.get('intro', true) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const el = document.createElement('div'); el.id = 'intro'; el.setAttribute('aria-hidden', 'true');
+  el.innerHTML = '<div class="in"><svg viewBox="0 0 28 28"><defs><linearGradient id="lgi" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc2dc"/><stop offset="1" stop-color="#ff5fa2"/></linearGradient></defs><path d="M8 6.2c0-1.4 1.5-2.2 2.7-1.5l12.1 7.8c1.1.7 1.1 2.3 0 3L10.7 23.3C9.5 24 8 23.2 8 21.8z" fill="url(#lgi)"/></svg><span>blush</span></div>';
+  document.body.appendChild(el); setTimeout(() => el.remove(), 1900);
+})();
+applyLight(); applyCardSize(); applyTilt(); fxStart(); saverArm();
 
 // =====================================================================
 // Global events

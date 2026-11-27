@@ -194,7 +194,8 @@ function openDetail(f) {
     (m && m.overview ? '<p class="over">' + esc(m.overview) + '</p>' : '<p class="over">' + (desk && !m ? 'Pas encore d’infos pour ce film. Si Blush s’est trompé ou n’a rien trouvé, utilise « Corriger le film ».' : '') + '</p>') +
     (m && m.director.length ? '<p class="cred">Réalisation : <b>' + esc(m.director.join(', ')) + '</b></p>' : '') +
     (m && m.cast.length ? '<p class="cred">Avec : <b>' + esc(m.cast.join(', ')) + '</b></p>' : '') +
-    (langs ? '<p class="cred">Audio : <b>' + esc(langs) + '</b>' + (f.extSubs.length || (pr && pr.subs.some(s => s.text)) ? ' · sous-titres disponibles' : '') + '</p>' : '') +
+    (pr && pr.audios.length > 1 ? '<div class="langs"><span>Langue</span>' + pr.audios.map(a => '<button data-alang="' + a.i + '" aria-pressed="' + (a.i === pickAudio(pr)) + '">' + esc(langName(a.lang) || 'Piste ' + (a.i + 1)) + (a.title ? ' (' + esc(a.title) + ')' : '') + '</button>').join('') + '</div>' : (langs ? '<p class="cred">Audio : <b>' + esc(langs) + '</b></p>' : '')) +
+    (f.extSubs.length || (pr && pr.subs.some(s => s.text)) ? '<p class="cred">Sous-titres disponibles, à choisir pendant la lecture</p>' : '') +
     '<p class="cred">Ajouté le ' + esc(fmtDate(f.added)) + (p ? ' · arrêté à ' + fmtTime(p.t) : '') + '</p>' +
     '<div class="acts" style="margin-top:20px"><button class="btn pri" data-play="' + esc(f.id) + '">' + ICON.play + (p ? 'Reprendre' : 'Lecture') + '</button>' +
     (p ? '<button class="btn sec" data-act="restart">Depuis le début</button>' : '') +
@@ -290,10 +291,10 @@ document.addEventListener('mouseout', e => {
 });
 
 // ---------- player ----------
-const P = { el: $('#player'), v: $('#vid'), film: null, pr: null, mode: 'direct', offset: 0, dur: 0, audio: 0, enc: false, forceStream: false, cues: [], subKey: 'off', saveT: 0, idleT: 0, checkT: 0, nextT: 0, raf: 0, dragging: false, loadId: 0 };
+const P = { cast: null, el: $('#player'), v: $('#vid'), film: null, pr: null, mode: 'direct', offset: 0, dur: 0, audio: 0, enc: false, forceStream: false, cues: [], subKey: 'off', saveT: 0, idleT: 0, checkT: 0, nextT: 0, raf: 0, dragging: false, loadId: 0 };
 P.v.volume = store.get('volume', 1);
 P.v.muted = store.get('muted', false);
-const cur = () => P.mode === 'direct' ? P.v.currentTime : P.offset + P.v.currentTime;
+const cur = () => P.cast ? P.cast.offset + (P.cast.time || 0) : P.mode === 'direct' ? P.v.currentTime : P.offset + P.v.currentTime;
 const dur = () => P.dur || (isFinite(P.v.duration) ? P.v.duration : 0);
 
 function saveProgress(final) {
@@ -318,6 +319,8 @@ function pickAudio(pr) {
 }
 async function openPlayer(f, fromStart) {
   if (!api) return;
+  const keepCast = P.cast && P.cast.device;
+  if (keepCast) { P.cast = null; }
   closeAll();
   P.film = f; P.forceStream = false; P.enc = false; P.cues = []; P.subKey = 'off';
   seen[f.path] = Date.now(); saveP('seen');
@@ -336,7 +339,7 @@ async function openPlayer(f, fromStart) {
   const start = p && !fromStart && p.t < P.dur - 5 ? p.t : 0;
   if (start) toast('Reprise à ' + fmtTime(start));
   autoSubs();
-  load(start);
+  if (keepCast) startCast(keepCast, start); else load(start);
   loop();
 }
 async function load(t) {
@@ -364,6 +367,8 @@ async function load(t) {
 }
 function closePlayer() {
   saveProgress(true);
+  if (P.cast) { desk.cast('stop'); P.cast = null; $('#castOv').hidden = true; P.el.classList.remove('casting'); $('#pCast').classList.remove('on'); }
+  $('#pCastMenu').hidden = true;
   clearTimeout(P.checkT); clearInterval(P.nextT); cancelAnimationFrame(P.raf);
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   P.v.pause(); P.v.removeAttribute('src'); P.v.load();
@@ -374,7 +379,7 @@ function showMsg(text) { $('#pMsgTx').textContent = text; $('#pMsg').hidden = fa
 function wake() {
   P.el.classList.remove('idle');
   clearTimeout(P.idleT);
-  P.idleT = setTimeout(() => { if (!P.v.paused && $('#pMsg').hidden && $('#pMenu').hidden && $('#pNext').hidden) P.el.classList.add('idle'); }, 2800);
+  P.idleT = setTimeout(() => { if (!P.v.paused && $('#pMsg').hidden && $('#pMenu').hidden && $('#pCastMenu').hidden && $('#pNext').hidden) P.el.classList.add('idle'); }, 2800);
 }
 function paintPlayer() {
   const d = dur(), t = Math.min(P.dragging !== false ? P.dragging : cur(), d || Infinity);
@@ -386,6 +391,13 @@ function paintPlayer() {
   $('#pTime').textContent = fmtTime(t) + ' / ' + fmtTime(d);
 }
 function paintButtons() {
+  if (P.cast) {
+    $('#pPlay').innerHTML = P.cast.state === 'PLAYING' || P.cast.state === 'BUFFERING' ? ICON.pause : ICON.play;
+    $('#pMute').innerHTML = P.cast.muted ? ICON.mute : ICON.vol;
+    if (P.cast.volume != null) $('#pVol').value = P.cast.muted ? 0 : P.cast.volume;
+    P.el.classList.remove('paused');
+    return;
+  }
   $('#pPlay').innerHTML = P.v.paused ? ICON.play : ICON.pause;
   $('#pMute').innerHTML = P.v.muted || P.v.volume === 0 ? ICON.mute : ICON.vol;
   $('#pVol').value = P.v.muted ? 0 : P.v.volume;
@@ -394,10 +406,11 @@ function paintButtons() {
 function seekTo(t) {
   const d = dur();
   t = Math.max(0, Math.min(d ? d - 1 : t, t));
-  if (P.mode === 'direct') P.v.currentTime = t; else load(t);
+  if (P.cast) { if (P.cast.direct) { P.cast.time = t; desk.cast('seek', t); } else castLoadAt(t); paintPlayer(); }
+  else if (P.mode === 'direct') P.v.currentTime = t; else load(t);
   wake();
 }
-const toggle = () => { if (P.v.paused) P.v.play().catch(() => {}); else P.v.pause(); };
+const toggle = () => { if (P.cast) { desk.cast(P.cast.state === 'PLAYING' || P.cast.state === 'BUFFERING' ? 'pause' : 'play'); return; } if (P.v.paused) P.v.play().catch(() => {}); else P.v.pause(); };
 const fullscreen = () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else P.el.requestFullscreen().catch(() => {}); };
 
 // subtitles
@@ -449,6 +462,7 @@ async function setSub(key, silent) {
   P.subKey = key; P.cues = []; $('#subs').innerHTML = '';
   if (!silent) { prefs.subLang = key === 'off' ? 'off' : ((subOptions().find(x => x.key === key) || {}).lang || '').toLowerCase(); saveP('prefs'); }
   buildMenu();
+  if (P.cast) { castLoadAt(cur()); if (key === 'off') return; }
   if (key === 'off') return;
   const o = subOptions().find(x => x.key === key);
   if (!o) return;
@@ -506,8 +520,8 @@ P.el.addEventListener('touchstart', wake, { passive: true });
 $('#pPlay').onclick = toggle;
 $('#pBk').onclick = () => seekTo(cur() - 10);
 $('#pFw').onclick = () => seekTo(cur() + 10);
-$('#pMute').onclick = () => { P.v.muted = !P.v.muted; if (!P.v.muted && P.v.volume === 0) P.v.volume = 0.5; };
-$('#pVol').oninput = e => { P.v.volume = Number(e.target.value); P.v.muted = P.v.volume === 0; };
+$('#pMute').onclick = () => { if (P.cast) { P.cast.muted = !P.cast.muted; desk.cast('mute', P.cast.muted); paintButtons(); return; } P.v.muted = !P.v.muted; if (!P.v.muted && P.v.volume === 0) P.v.volume = 0.5; };
+$('#pVol').oninput = e => { if (P.cast) { P.cast.volume = Number(e.target.value); desk.cast('volume', P.cast.volume); return; } P.v.volume = Number(e.target.value); P.v.muted = P.v.volume === 0; };
 $('#pFull').onclick = fullscreen;
 $('#pBack').onclick = closePlayer;
 $('#pLang').onclick = () => { buildMenu(); $('#pMenu').hidden = !$('#pMenu').hidden; wake(); };
@@ -515,7 +529,7 @@ $('#pMenu').addEventListener('click', e => {
   const a = e.target.closest('[data-audio]'), s = e.target.closest('[data-sub]');
   if (a) {
     const i = Number(a.dataset.audio);
-    if (i !== P.audio) { const tr = P.pr.audios.find(x => x.i === i); prefs.audioLang = (tr.lang || tr.title || '').toLowerCase(); saveP('prefs'); P.audio = i; load(cur()); toast('Audio : ' + (langName(tr.lang) || 'piste ' + (i + 1))); }
+    if (i !== P.audio) { const tr = P.pr.audios.find(x => x.i === i); prefs.audioLang = (tr.lang || tr.title || '').toLowerCase(); saveP('prefs'); P.audio = i; reload(cur()); toast('Audio : ' + (langName(tr.lang) || 'piste ' + (i + 1))); }
     buildMenu();
   } else if (s) setSub(s.dataset.sub);
 });
@@ -533,6 +547,88 @@ seekEl.addEventListener('pointermove', e => {
 const endDrag = () => { if (P.dragging === false) return; const t = P.dragging; P.dragging = false; seekTo(t); };
 seekEl.addEventListener('pointerup', endDrag);
 seekEl.addEventListener('pointercancel', () => { P.dragging = false; });
+
+
+// ---------- Chromecast ----------
+function reload(t) { if (P.cast) castLoadAt(t); else load(t); }
+async function openCastMenu() {
+  const box = $('#pCastMenu'), list = $('#mCast');
+  $('#pMenu').hidden = true;
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false; wake();
+  list.innerHTML = '<p class="psub">Recherche des appareils sur ton Wi-Fi…</p>';
+  const devs = await desk.cast('discover').catch(() => []);
+  P.devs = devs;
+  list.innerHTML = (P.cast ? '<button data-caststop="1">Arrêter la diffusion</button>' : '') +
+    (devs.length ? devs.map((d, i) => '<button data-dev="' + i + '" role="menuitemradio" aria-checked="' + !!(P.cast && P.cast.device.ip === d.ip) + '">' + esc(d.name) + (d.model ? ' <small>' + esc(d.model) + '</small>' : '') + '</button>').join('')
+      : '<p class="psub">Aucun Chromecast trouvé. Vérifie que la télé est allumée et sur le même Wi-Fi que le PC, et que Windows autorise Blush sur le réseau privé.</p>');
+}
+$('#pCast').onclick = openCastMenu;
+$('#pCastMenu').addEventListener('click', e => {
+  const d = e.target.closest('[data-dev]'), s = e.target.closest('[data-caststop]');
+  if (d) { $('#pCastMenu').hidden = true; startCast(P.devs[Number(d.dataset.dev)], cur()); }
+  if (s) { $('#pCastMenu').hidden = true; stopCast(true); }
+});
+$('#castStop').onclick = () => stopCast(true);
+function startCast(dev, t) {
+  const f = P.film;
+  P.v.pause(); P.v.removeAttribute('src'); P.v.load(); clearTimeout(P.checkT);
+  P.cast = { device: dev, offset: 0, time: t, state: 'BUFFERING', direct: false, volume: null, muted: false };
+  P.el.classList.add('casting'); $('#pCast').classList.add('on');
+  $('#castName').textContent = dev.name;
+  const img = heroImg(f);
+  $('#castBg').style.backgroundImage = img ? 'url("' + img.replace(/"/g, '%22') + '")' : '';
+  $('#castOv').hidden = false;
+  castLoadAt(t);
+}
+async function castLoadAt(t) {
+  const c = P.cast, f = P.film, pr = P.pr;
+  if (!c || !f || !pr) return;
+  const id = ++P.loadId;
+  $('#spin').hidden = false;
+  const ext = f.name.split('.').pop().toLowerCase();
+  const first = pr.audios[0] ? pr.audios[0].i : 0;
+  const direct = pr.direct && ['mp4', 'm4v', 'webm'].includes(ext) && P.audio === first && pr.vcodec !== 'hevc';
+  const enc = !pr.vcopy || pr.vcodec === 'hevc';
+  const k = direct || enc ? t : await api.keyframe(f.path, t).catch(() => Math.max(0, t - 5));
+  if (id !== P.loadId || P.cast !== c) return;
+  c.direct = direct; c.offset = direct ? 0 : k; c.time = direct ? t : 0;
+  const so = P.subKey !== 'off' ? subOptions().find(x => x.key === P.subKey) : null;
+  const m = meta(f);
+  try {
+    await desk.cast('load', { device: c.device, path: f.path, t: direct ? t : k, a: P.audio, enc, direct, title: T(f), image: m && (m.backdropHd || m.backdrop) || f.thumb || '', sub: so ? so.spec : null, subName: so ? so.label : '', subLang: so ? (so.lang || 'fr').slice(0, 2) : '' });
+  } catch (e) {
+    if (P.cast !== c) return;
+    toast('Diffusion impossible sur ' + c.device.name + '. Lecture reprise ici.');
+    stopCast(true, t);
+  }
+}
+function stopCast(resume, at) {
+  if (!P.cast) return;
+  const t = at != null ? at : cur();
+  desk.cast('stop');
+  P.cast = null;
+  $('#castOv').hidden = true; P.el.classList.remove('casting'); $('#pCast').classList.remove('on');
+  paintButtons();
+  if (resume && P.film) load(t);
+}
+if (desk) desk.on('cast-status', s => {
+  const c = P.cast; if (!c) return;
+  if (s.state === 'CLOSED' || s.state === 'ERROR') { if (c.state !== 'IDLE') toast('Diffusion interrompue'); stopCast(true); return; }
+  if (s.volume != null) { c.volume = s.volume; c.muted = !!s.muted; }
+  if (s.state) c.state = s.state;
+  if (s.time != null && s.state !== 'IDLE') c.time = s.time;
+  if (s.state === 'PLAYING' || s.state === 'PAUSED') $('#spin').hidden = true;
+  paintButtons(); paintPlayer();
+  if (Date.now() - P.saveT > 5000) { P.saveT = Date.now(); saveProgress(false); }
+  if (s.state === 'IDLE' && s.idle === 'FINISHED') {
+    const f = P.film; if (!f) return;
+    if (!c.direct && dur() && cur() < dur() - 30) { castLoadAt(cur()); return; }
+    saveProgress(true);
+    const n = nextOf(f);
+    if (n) showNext(n); else { closePlayer(); toast('Film terminé'); }
+  } else if (s.state === 'IDLE' && s.idle === 'ERROR') { toast('La télé n’a pas pu lire ce film'); stopCast(true); }
+});
 
 // ---------- profiles ----------
 function avatarHtml(p, cls) {
@@ -651,6 +747,13 @@ $('#resetProgress').addEventListener('click', () => { progress = {}; seen = {}; 
 
 // ---------- global events ----------
 document.addEventListener('click', async e => {
+  const al = e.target.closest('[data-alang]');
+  if (al && current && current.probe) {
+    const tr = current.probe.audios.find(x => x.i === Number(al.dataset.alang));
+    prefs.audioLang = (tr.lang || tr.title || '').toLowerCase(); saveP('prefs');
+    openDetail(current); toast('Langue : ' + (langName(tr.lang) || tr.title || 'piste ' + (tr.i + 1)));
+    return;
+  }
   const tm = e.target.closest('[data-tmdb]');
   if (tm && current) {
     const f = current;
@@ -695,7 +798,7 @@ document.addEventListener('keydown', e => {
     else if (k === 'ArrowDown') { e.preventDefault(); P.v.volume = Math.max(0, P.v.volume - 0.1); }
     else if (k === 'f') fullscreen();
     else if (k === 'm') P.v.muted = !P.v.muted;
-    else if (k === 's') { $('#pLang').click(); }
+    else if (k === 's' || k === 'l') { $('#pLang').click(); }
     else if (k === 'Escape' && !document.fullscreenElement) { if (!$('#pMenu').hidden) $('#pMenu').hidden = true; else closePlayer(); }
     return;
   }

@@ -410,7 +410,7 @@ const API = {
   },
   async settings() { return { tmdbKey: config.tmdbToken ? 'perso' : (secrets.tmdbToken ? 'intégrée' : 'aucune'), lan: !!config.lan, lanUrl: lanServer ? lanUrl() : '' }; },
   async setTmdbKey(k) { config.tmdbToken = (k || '').trim(); saveJson('config.json', config); for (const key of Object.keys(metas)) if (metas[key] && (metas[key].error || metas[key].none)) delete metas[key]; background(); return true; },
-  async setLan(on) { config.lan = !!on; saveJson('config.json', config); if (on) await startLan(); else stopLan(); return { lan: !!lanServer, lanUrl: lanServer ? lanUrl() : '' }; },
+  async setLan(on) { config.lan = !!on; saveJson('config.json', config); if (on) await startLan(); else if (!castState.player) stopLan(); return { lan: !!lanServer, lanUrl: lanServer ? lanUrl() : '' }; },
   async stopStreams() { killStreams(); return true; }
 };
 
@@ -438,6 +438,124 @@ ipcMain.handle('pick-poster', async (_e, filmPath, oldPoster) => {
   return target;
 });
 
+
+// ---------- Chromecast ----------
+const castState = { client: null, player: null, device: null, poll: null, allowed: new Set() };
+function castDiscover() {
+  return new Promise(resolve => {
+    let Bonjour;
+    try { ({ Bonjour } = require('bonjour-service')); } catch (e) { return resolve([]); }
+    const found = new Map();
+    let b;
+    try { b = new Bonjour(); } catch (e) { return resolve([]); }
+    const browser = b.find({ type: 'googlecast' }, s => {
+      const ip = (s.addresses || []).find(a => /^\d+\.\d+\.\d+\.\d+$/.test(a)) || (s.referer && s.referer.address);
+      if (!ip) return;
+      const txt = s.txt || {};
+      found.set(ip, { ip, port: s.port || 8009, name: txt.fn || s.name || 'Chromecast', model: txt.md || '' });
+    });
+    setTimeout(() => { try { browser.stop(); b.destroy(); } catch (e) {} resolve([...found.values()]); }, 4000);
+  });
+}
+function ipFor(deviceIp) {
+  const nets = Object.values(os.networkInterfaces()).flat().filter(n => n && n.family === 'IPv4' && !n.internal);
+  const pre = deviceIp.split('.').slice(0, 3).join('.') + '.';
+  const same = nets.find(n => n.address.startsWith(pre));
+  return (same || nets[0] || { address: '127.0.0.1' }).address;
+}
+function castClose() {
+  clearInterval(castState.poll); castState.poll = null;
+  try { if (castState.client) castState.client.close(); } catch (e) {}
+  castState.client = null; castState.player = null; castState.device = null; castState.allowed.clear();
+}
+function castConnect(device) {
+  return new Promise((resolve, reject) => {
+    const { Client, DefaultMediaReceiver } = require('castv2-client');
+    if (castState.client && castState.device && castState.device.ip === device.ip && castState.player) return resolve(castState.player);
+    castClose();
+    const client = new Client();
+    let done = false;
+    const fail = err => { if (!done) { done = true; reject(err); } else { notify('cast-status', { state: 'ERROR', error: String(err && err.message || err) }); castClose(); } };
+    client.on('error', fail);
+    client.connect({ host: device.ip, port: device.port || 8009 }, () => {
+      client.launch(DefaultMediaReceiver, (err, player) => {
+        if (err) return fail(err);
+        castState.client = client; castState.player = player; castState.device = device;
+        castState.allowed.add(device.ip);
+        player.on('status', st => notify('cast-status', castStatusOut(st)));
+        player.on('close', () => { notify('cast-status', { state: 'CLOSED' }); castClose(); });
+        castState.poll = setInterval(() => {
+          if (!castState.player) return;
+          castState.player.getStatus((e, st) => { if (!e && st) notify('cast-status', castStatusOut(st)); });
+          if (castState.client) castState.client.getVolume((e, v) => { if (!e && v) notify('cast-status', { volume: v.level, muted: v.muted }); });
+        }, 1000);
+        done = true; resolve(player);
+      });
+    });
+    setTimeout(() => fail(new Error('timeout')), 15000);
+  });
+}
+function castStatusOut(st) { return { state: st.playerState, time: st.currentTime, idle: st.idleReason || '', tracks: st.activeTrackIds || [] }; }
+async function castLoad(o) {
+  const dev = castState.device || o.device;
+  await startLan();
+  if (!lanServer) throw new Error('port');
+  castState.allowed.add(dev.ip);
+  const player = await castConnect(dev);
+  const base = `http://${ipFor(dev.ip)}:${LAN_PORT}`;
+  const url = o.direct
+    ? `${base}/media/file?p=${encodeURIComponent(o.path)}`
+    : `${base}/media/stream?p=${encodeURIComponent(o.path)}&t=${o.t.toFixed(3)}&a=${o.a}${o.enc ? '&enc=1' : ''}&n=${Date.now()}`;
+  const media = {
+    contentId: url, contentType: 'video/mp4', streamType: 'BUFFERED',
+    metadata: { type: 0, metadataType: 1, title: o.title || 'Blush', images: o.image ? [{ url: `${base}/media/file?p=${encodeURIComponent(o.image)}` }] : [] }
+  };
+  if (o.sub) {
+    media.tracks = [{ trackId: 1, type: 'TEXT', trackContentId: `${base}/media/subs?p=${encodeURIComponent(o.path)}&spec=${encodeURIComponent(JSON.stringify(o.sub))}&off=${o.direct ? 0 : o.t}`, trackContentType: 'text/vtt', name: o.subName || 'Sous-titres', language: o.subLang || 'fr', subtype: 'SUBTITLES' }];
+    media.textTrackStyle = { backgroundColor: '#00000099', foregroundColor: '#FFFFFFFF', edgeType: 'DROP_SHADOW', fontScale: 1.1 };
+  }
+  return new Promise((resolve, reject) => {
+    player.load(media, { autoplay: true, currentTime: o.direct ? o.t : 0, activeTrackIds: o.sub ? [1] : [] }, (err, st) => err ? reject(err) : resolve(st ? castStatusOut(st) : null));
+  });
+}
+function castCmd(cmd, v) {
+  return new Promise(resolve => {
+    const p = castState.player, c = castState.client;
+    if (!p) return resolve(false);
+    const cb = () => resolve(true);
+    if (cmd === 'play') p.play(cb);
+    else if (cmd === 'pause') p.pause(cb);
+    else if (cmd === 'seek') p.seek(Number(v) || 0, cb);
+    else if (cmd === 'volume') c.setVolume({ level: Math.max(0, Math.min(1, Number(v))) }, cb);
+    else if (cmd === 'mute') c.setVolume({ muted: !!v }, cb);
+    else if (cmd === 'stop') { const pl = p; try { c.stop(pl, () => { castClose(); resolve(true); }); } catch (e) { castClose(); resolve(true); } }
+    else resolve(false);
+  });
+}
+function shiftVtt(vtt, off) {
+  if (!off) return vtt;
+  const ts = s => { const p = s.trim().replace(',', '.').split(':').map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
+  const fmt = x => { const h = Math.floor(x / 3600), m = Math.floor(x / 60) % 60, s = x % 60; return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + s.toFixed(3).padStart(6, '0'); };
+  const out = ['WEBVTT', ''];
+  for (const block of vtt.replace(/\r/g, '').split(/\n{2,}/)) {
+    const lines = block.split('\n');
+    const i = lines.findIndex(l => l.includes('-->'));
+    if (i < 0) continue;
+    const [a, rest] = lines[i].split('-->');
+    const b = rest.trim().split(/\s+/)[0];
+    const s = ts(a) - off, e = ts(b) - off;
+    if (e <= 0) continue;
+    out.push(fmt(Math.max(0, s)) + ' --> ' + fmt(e), ...lines.slice(i + 1), '');
+  }
+  return out.join('\n');
+}
+ipcMain.handle('cast', async (_e, action, arg) => {
+  if (action === 'discover') return castDiscover();
+  if (action === 'load') return castLoad(arg);
+  if (action === 'stop') return castCmd('stop');
+  return castCmd(action, arg);
+});
+
 // ---------- LAN server ----------
 function lanIp() {
   const nets = Object.values(os.networkInterfaces()).flat().filter(n => n && n.family === 'IPv4' && !n.internal);
@@ -456,7 +574,15 @@ function lanHandler(req, res) {
     r.body.pipe(res);
     res.on('close', () => { if (r.proc) { try { r.proc.kill('SIGKILL'); } catch (e) {} } else r.body.destroy(); });
   };
+  const from = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  if (!config.lan && !(castState.allowed.has(from) && u.pathname.startsWith('/media/'))) { res.writeHead(403); return res.end(); }
   (async () => {
+    if (u.pathname === '/media/subs') {
+      if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }); return res.end(); }
+      const vtt = shiftVtt(await getSubs(p, JSON.parse(q.get('spec') || '{}')), parseFloat(q.get('off')) || 0);
+      res.writeHead(200, { 'Content-Type': 'text/vtt; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+      return res.end(vtt);
+    }
     if (u.pathname.startsWith('/media/')) return done(handleMedia(u.pathname.slice(7), p, q, req.headers.range));
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
@@ -556,4 +682,4 @@ app.whenReady().then(async () => {
   setTimeout(checkUpdate, 8000);
   setInterval(checkUpdate, 6 * 3600e3);
 });
-app.on('window-all-closed', () => { killStreams(); app.quit(); });
+app.on('window-all-closed', () => { try { if (castState.player) castState.client.stop(castState.player, () => {}); } catch (e) {} killStreams(); app.quit(); });

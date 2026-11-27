@@ -209,3 +209,18 @@ main{padding:8px 0 56px}
 .web .top{padding-right:max(3vw,20px)}
 .web .ptop{padding-right:24px}
 .pb.wide+.pb.wide{margin-left:0}
+
+.castov{position:absolute;inset:0;display:grid;place-items:center;background:#0e0a0d}
+.castov[hidden]{display:none}
+.castov .cbg{position:absolute;inset:0;background-size:cover;background-position:center;opacity:.35;filter:blur(2px)}
+.castov .cin{position:relative;text-align:center}
+.castov svg{width:56px;height:56px;color:var(--pink)}
+.castov p{margin:12px 0 4px;color:var(--mute)}
+.castov h3{font:600 clamp(24px,3vw,34px)/1.1 Sora,sans-serif;margin:0 0 20px}
+.player.casting .subs{display:none}
+#pCastMenu{grid-template-columns:1fr;width:min(340px,calc(100% - 48px))}
+#pCast.on{color:var(--pink)}
+.langs{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0 0}
+.langs span{font-size:14px;color:var(--mute);margin-right:4px}
+.langs button{border:1px solid var(--line);background:#ffffff0d;border-radius:16px;padding:5px 12px;font-size:14px;color:#e5d7de}
+.langs button[aria-pressed=true]{background:var(--pink);border-color:var(--pink);color:#1a0610;font-weight:600}

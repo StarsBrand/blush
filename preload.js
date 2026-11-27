@@ -23,5 +23,6 @@ contextBridge.exposeInMainWorld('blush', {
   updateStatus: () => ipcRenderer.invoke('update-status'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   version: () => ipcRenderer.invoke('version'),
+  cast: (action, arg) => ipcRenderer.invoke('cast', action, arg),
   on: (ch, fn) => ipcRenderer.on(ch, (_e, v) => fn(v))
 });

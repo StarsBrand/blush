@@ -1,4 +1,4 @@
-const { app, BrowserWindow, protocol, ipcMain, shell, dialog, nativeTheme } = require('electron');
+const { app, BrowserWindow, protocol, ipcMain, shell, dialog, nativeTheme, Tray, Menu, nativeImage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -13,7 +13,7 @@ const VIDEO = /\.(mp4|mkv|avi|mov|m4v|webm|wmv|flv|ts|m2ts|mpe?g|divx|ogv)$/i;
 const IMG = /\.(jpe?g|png|webp)$/i;
 const SUB = /\.(srt|vtt|ass|ssa)$/i;
 const FOLDER_ART = /^(poster|folder|cover)\.(jpe?g|png|webp)$/i;
-const MIME = { mp4: 'video/mp4', m4v: 'video/mp4', mkv: 'video/x-matroska', webm: 'video/webm', mov: 'video/quicktime', avi: 'video/x-msvideo', wmv: 'video/x-ms-wmv', flv: 'video/x-flv', ts: 'video/mp2t', mpg: 'video/mpeg', mpeg: 'video/mpeg', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml' };
+const MIME = { mp4: 'video/mp4', m4v: 'video/mp4', mkv: 'video/x-matroska', webm: 'video/webm', mov: 'video/quicktime', avi: 'video/x-msvideo', wmv: 'video/x-ms-wmv', flv: 'video/x-flv', ts: 'video/mp2t', mpg: 'video/mpeg', mpeg: 'video/mpeg', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml', webmanifest: 'application/manifest+json' };
 const DIRECT_CONTAINERS = ['mp4', 'm4v', 'mov', 'webm', 'mkv'];
 const DIRECT_VIDEO = ['h264', 'vp8', 'vp9', 'av1', 'hevc'];
 const DIRECT_AUDIO = ['aac', 'mp3', 'opus', 'vorbis', 'flac'];
@@ -33,7 +33,8 @@ protocol.registerSchemesAsPrivileged([
 if (!app.requestSingleInstanceLock()) app.quit();
 
 let win = null, watcher = null, watchTimer = null, lanServer = null;
-let currentDir = '';
+let currentDirs = [];
+let watchers = [];
 let films = [];
 const ud = (...p) => path.join(app.getPath('userData'), ...p);
 
@@ -62,7 +63,7 @@ const idOf = p => crypto.createHash('sha1').update(p.toLowerCase()).digest('hex'
 function allowed(p) {
   if (!p) return false;
   const r = path.resolve(p).toLowerCase();
-  const roots = [currentDir, ud()].filter(Boolean).map(x => path.resolve(x).toLowerCase() + path.sep);
+  const roots = [...currentDirs, ud()].filter(Boolean).map(x => path.resolve(x).toLowerCase() + path.sep);
   return roots.some(root => r.startsWith(root));
 }
 
@@ -90,8 +91,8 @@ function run(bin, args, opts = {}) {
 async function probe(file) {
   const st = await fsp.stat(file);
   const k = keyOf(file), sig = st.size + ':' + Math.round(st.mtimeMs);
-  if (probes[k] && probes[k].sig === sig) return probes[k];
-  const out = JSON.parse(await run(FFPROBE, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], { timeout: 60000 }));
+  if (probes[k] && probes[k].sig === sig && probes[k].ver === 3) return probes[k];
+  const out = JSON.parse(await run(FFPROBE, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-show_chapters', file], { timeout: 60000 }));
   const streams = out.streams || [];
   const v = streams.find(s => s.codec_type === 'video' && !(s.disposition && s.disposition.attached_pic));
   const auds = streams.filter(s => s.codec_type === 'audio');
@@ -99,10 +100,11 @@ async function probe(file) {
   const ext = path.extname(file).slice(1).toLowerCase();
   const tag = s => (s.tags || {});
   const info = {
-    sig,
+    sig, ver: 3,
+    chapters: (out.chapters || []).map(c => ({ start: parseFloat(c.start_time) || 0, end: parseFloat(c.end_time) || 0, title: (c.tags || {}).title || '' })),
     duration: parseFloat((out.format || {}).duration) || parseFloat(v && v.duration) || 0,
     vcodec: v ? v.codec_name : '',
-    width: v ? v.width : 0, height: v ? v.height : 0,
+    width: v ? v.width : 0, height: v ? v.height : 0, hdr: !!(v && /smpte2084|arib-std-b67/.test(v.color_transfer || '')),
     audios: auds.map((s, i) => ({ i, codec: s.codec_name, ch: s.channels || 2, lang: tag(s).language || '', title: tag(s).title || '', def: !!(s.disposition && s.disposition.default) })),
     subs: subs.map((s, i) => ({ i, codec: s.codec_name, lang: tag(s).language || '', title: tag(s).title || '', text: TEXT_SUBS.includes(s.codec_name), forced: !!(s.disposition && s.disposition.forced) }))
   };
@@ -130,10 +132,11 @@ async function keyframeBefore(file, t) {
 const liveProcs = new Set();
 function killStreams() { for (const p of liveProcs) { try { p.kill('SIGKILL'); } catch (e) {} } liveProcs.clear(); }
 
-function serveFile(file, range) {
+function serveFile(file, range, dl) {
   const st = fs.statSync(file);
   const ext = path.extname(file).slice(1).toLowerCase();
-  const base = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-cache' };
+  const base = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-cache', 'transferMode.dlna.org': 'Streaming', 'contentFeatures.dlna.org': 'DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000' };
+  if (dl) base['Content-Disposition'] = "attachment; filename*=UTF-8''" + encodeURIComponent(path.basename(file));
   if (range) {
     const m = /bytes=(\d*)-(\d*)/.exec(range) || [];
     let start = m[1] ? parseInt(m[1], 10) : 0;
@@ -149,14 +152,18 @@ function serveFile(file, range) {
 function serveStream(file, q) {
   const t = Math.max(0, parseFloat(q.get('t')) || 0);
   const a = Math.max(0, parseInt(q.get('a'), 10) || 0);
-  const enc = q.get('enc') === '1';
+  const qh = parseInt(q.get('q'), 10) || 0; // 720 / 480 : reduced quality for slow connections
+  const enc = q.get('enc') === '1' || qh > 0;
   const hevc = q.get('vc') === 'hevc';
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
+  if (enc && gpuEncoder) args.push('-hwaccel', 'auto');
   if (t > 0) args.push('-ss', t.toFixed(3));
   args.push('-i', file, '-map', '0:v:0', '-map', `0:a:${a}?`);
-  if (enc) args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-g', '48');
-  else { args.push('-c:v', 'copy'); if (hevc) args.push('-tag:v', 'hvc1'); }
-  args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1',
+  if (enc) {
+    if (qh) args.push('-vf', `scale=-2:'min(${qh},ih)'`, '-maxrate', qh >= 720 ? '3M' : '1.5M', '-bufsize', qh >= 720 ? '6M' : '3M');
+    args.push(...encoderArgs(), '-pix_fmt', 'yuv420p', '-g', '48');
+  } else { args.push('-c:v', 'copy'); if (hevc) args.push('-tag:v', 'hvc1'); }
+  args.push('-c:a', 'aac', '-b:a', qh && qh < 720 ? '128k' : '192k', '-ac', '2', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1',
     '-avoid_negative_ts', 'make_zero', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '2000000', 'pipe:1');
   const proc = spawn(FFMPEG, args, { windowsHide: true });
   liveProcs.add(proc);
@@ -165,13 +172,13 @@ function serveStream(file, q) {
   proc.stderr.on('data', () => {});
   proc.stdout.on('error', () => {});
   proc.stdout.on('close', () => { try { proc.kill('SIGKILL'); } catch (e) {} });
-  return { status: 200, headers: { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'none', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }, body: proc.stdout, proc };
+  return { status: 200, headers: { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'none', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*', 'transferMode.dlna.org': 'Streaming', 'contentFeatures.dlna.org': 'DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000' }, body: proc.stdout, proc };
 }
 
 function handleMedia(kind, file, q, range) {
   if (!allowed(file) || !fs.existsSync(file)) return { status: 404, headers: {}, body: null };
   if (kind === 'stream') return serveStream(file, q);
-  return serveFile(file, range);
+  return serveFile(file, range, q.get('dl') === '1');
 }
 
 function protocolHandler(request) {
@@ -188,6 +195,75 @@ function protocolHandler(request) {
   } catch (e) {
     return new Response('Not found', { status: 404 });
   }
+}
+
+
+// ---------- GPU encoding (NVIDIA / Intel / AMD), falls back to the CPU ----------
+let gpuEncoder = null;
+const ENC = {
+  h264_nvenc: ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '23'],
+  h264_qsv: ['-c:v', 'h264_qsv', '-global_quality', '23'],
+  h264_amf: ['-c:v', 'h264_amf', '-quality', 'balanced', '-rc', 'cqp', '-qp_i', '22', '-qp_p', '24'],
+  libx264: ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21']
+};
+function encoderArgs() { return ENC[gpuEncoder || 'libx264']; }
+async function detectGpu() {
+  for (const name of ['h264_nvenc', 'h264_qsv', 'h264_amf']) {
+    try {
+      await run(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=25', '-t', '0.4', ...ENC[name], '-f', 'null', '-'], { timeout: 15000 });
+      gpuEncoder = name; return;
+    } catch (e) {}
+  }
+}
+
+// ---------- seek-bar thumbnails ----------
+const spriteJobs = new Map();
+const SPRITE = { every: 20, cols: 10, w: 160, h: 90 };
+function sprite(file) {
+  if (!allowed(file)) return Promise.reject(new Error('forbidden'));
+  const out = ud('sprites', idOf(file) + '.jpg');
+  if (fs.existsSync(out)) return Promise.resolve({ path: out, ...SPRITE });
+  if (spriteJobs.has(out)) return spriteJobs.get(out);
+  const job = (async () => {
+    const info = await probe(file);
+    const n = Math.max(1, Math.ceil((info.duration || 60) / SPRITE.every));
+    const rows = Math.ceil(n / SPRITE.cols);
+    await fsp.mkdir(ud('sprites'), { recursive: true });
+    const tmp = out + '.tmp.jpg';
+    await run(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-skip_frame', 'nokey', '-i', file, '-an', '-sn',
+      '-vf', `fps=1/${SPRITE.every},scale=${SPRITE.w}:${SPRITE.h}:force_original_aspect_ratio=decrease,pad=${SPRITE.w}:${SPRITE.h}:(ow-iw)/2:(oh-ih)/2,tile=${SPRITE.cols}x${rows}`,
+      '-frames:v', '1', '-q:v', '5', '-y', tmp], { timeout: 15 * 60e3 });
+    await fsp.rename(tmp, out);
+    return { path: out, ...SPRITE };
+  })().finally(() => spriteJobs.delete(out));
+  spriteJobs.set(out, job);
+  return job;
+}
+
+// ---------- OpenSubtitles ----------
+async function osFetch(p, opts = {}) {
+  const r = await fetch('https://api.opensubtitles.com/api/v1' + p, { ...opts, headers: { 'Api-Key': config.osKey || '', 'User-Agent': 'Blush v' + app.getVersion(), 'Content-Type': 'application/json', Accept: 'application/json', ...(opts.headers || {}) }, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error('OpenSubtitles ' + r.status);
+  return r.json();
+}
+async function osSearch(file, lang) {
+  if (!config.osKey) throw new Error('clé OpenSubtitles manquante');
+  const m = metas[keyOf(file)] || {};
+  const params = new URLSearchParams({ languages: lang || 'fr' });
+  if (m.episode) { const sh = shows[m.showKey] || {}; if (sh.tmdbId) params.set('parent_tmdb_id', sh.tmdbId); params.set('season_number', m.s); params.set('episode_number', m.e); }
+  else if (m.tmdbId) params.set('tmdb_id', m.tmdbId);
+  else params.set('query', parseName(path.basename(file)).title);
+  const r = await osFetch('/subtitles?' + params);
+  return (r.data || []).slice(0, 15).map(x => ({ id: (x.attributes.files[0] || {}).file_id, name: x.attributes.release || (x.attributes.files[0] || {}).file_name || 'Sous-titres', downloads: x.attributes.download_count || 0, lang: x.attributes.language })).filter(x => x.id);
+}
+async function osDownload(file, fileId, lang) {
+  if (!allowed(file)) throw new Error('forbidden');
+  const d = await osFetch('/download', { method: 'POST', body: JSON.stringify({ file_id: fileId, sub_format: 'srt' }) });
+  if (!d.link) throw new Error(d.message || 'quota atteint');
+  const r = await fetch(d.link, { signal: AbortSignal.timeout(30000) });
+  const target = file.replace(/\.[^.\\/]+$/, '') + '.' + (lang || 'fr') + (fs.existsSync(file.replace(/\.[^.\\/]+$/, '') + '.' + (lang || 'fr') + '.srt') ? '.' + Date.now() % 1000 : '') + '.srt';
+  await fsp.writeFile(target, Buffer.from(await r.arrayBuffer()));
+  return target;
 }
 
 // ---------- library scan ----------
@@ -208,9 +284,22 @@ function subLang(subPath, filmStem) {
   const rest = stemOf(subPath).slice(filmStem.length).replace(/^[._\s-]+/, '');
   return rest || '';
 }
-async function scan(dir) {
+const EP_RE = [/^(.*?)[\s._-]*s(\d{1,2})[\s._-]*e(\d{1,3})/i, /^(.*?)[\s._-]+(\d{1,2})x(\d{2})(?!\d)/i];
+function parseEpisode(name, folder) {
+  const base = name.replace(/\.[^.]+$/, '');
+  for (const re of EP_RE) {
+    const m = base.match(re);
+    if (m) {
+      let show = m[1].replace(/[._]+/g, ' ').replace(/[\s\-\[(]+$/, '').replace(/\b(19|20)\d{2}\b\s*$/, '').trim();
+      if (!show) show = (folder || '').replace(/[._]+/g, ' ').replace(/\b(saison|season)\s*\d+\b/i, '').trim() || 'Série';
+      return { name: show.charAt(0).toUpperCase() + show.slice(1), key: show.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), s: parseInt(m[2], 10), e: parseInt(m[3], 10) };
+    }
+  }
+  return null;
+}
+async function scan() {
   const out = { vids: [], imgs: new Map(), subs: [] };
-  await walk(dir, 0, '', out);
+  for (const dir of getDirs()) { try { await walk(dir, 0, '', out); } catch (e) { out.errors = (out.errors || []).concat(dir); } }
   const list = [];
   for (const v of out.vids) {
     try {
@@ -223,16 +312,17 @@ async function scan(dir) {
         .map(x => ({ path: x, label: subLang(x, s), fmt: path.extname(x).slice(1).toLowerCase() }));
       const p = probes[keyOf(v.path)];
       list.push({
-        id, path: v.path, name: v.name, folder: v.folder, size: st.size,
+        id, path: v.path, name: v.name, folder: v.folder, size: st.size, ep: parseEpisode(v.name, v.folder),
         added: st.birthtimeMs || st.mtimeMs,
         poster: poster ? poster + '?v=' + Math.round((await fsp.stat(poster)).mtimeMs) : '',
         thumb: fs.existsSync(thumb) ? thumb : '',
         extSubs: ext,
-        probe: p && p.sig === st.size + ':' + Math.round(st.mtimeMs) ? p : null
+        probe: p && p.ver === 3 && p.sig === st.size + ':' + Math.round(st.mtimeMs) ? p : null
       });
     } catch (e) { /* vanished */ }
   }
   films = list;
+  list.errors = out.errors || [];
   return list;
 }
 
@@ -265,7 +355,7 @@ async function background() {
           const stale = m && m.none && Date.now() - (m.at || 0) > 7 * 864e5;
           const failed = m && m.error && Date.now() - (m.at || 0) > 10 * 60e3;
           if (m && !stale && !failed) continue;
-          try { await identify(f); } catch (e) {
+          try { if (f.ep) await identifyEpisode(f); else await identify(f); } catch (e) {
             metas[keyOf(f.path)] = { error: String(e.message || e), at: Date.now() };
             if (/401|invalid/i.test(String(e.message))) { notify('tmdb-error', 'Clé TMDB refusée'); break; }
           }
@@ -319,6 +409,54 @@ async function identify(f) {
   if (!id) { metas[keyOf(f.path)] = { none: true, at: Date.now() }; return; }
   metas[keyOf(f.path)] = await details(id);
 }
+let shows = {};
+async function identifyShow(ep) {
+  const key = ep.key;
+  const cur = shows[key];
+  const overrideId = (config.showOverrides || {})[key];
+  if (cur && cur.tmdbId && (!overrideId || overrideId === cur.tmdbId)) return cur;
+  if (cur && cur.none && !overrideId && Date.now() - (cur.at || 0) < 7 * 864e5) return cur;
+  let id = overrideId;
+  if (!id) {
+    const r = await tmdb('/search/tv', { query: ep.name });
+    id = r.results && r.results[0] && r.results[0].id;
+  }
+  if (!id) { shows[key] = { none: true, at: Date.now(), name: ep.name }; saveJson('shows.json', shows); return shows[key]; }
+  shows[key] = await showDetails(id);
+  saveJson('shows.json', shows);
+  return shows[key];
+}
+async function showDetails(id) {
+  const d = await tmdb('/tv/' + id, { append_to_response: 'credits,videos,images,content_ratings', include_video_language: 'fr,en', include_image_language: 'fr,en,null' });
+  const img = (p, size, kind) => p ? download('https://image.tmdb.org/t/p/' + size + p, ud('img', 'tv' + id + '-' + kind + path.extname(p))).catch(() => '') : Promise.resolve('');
+  const logoPath = ((d.images && d.images.logos) || []).sort((a, b) => (a.iso_639_1 === 'fr' ? -1 : 0) - (b.iso_639_1 === 'fr' ? -1 : 0))[0];
+  const [poster, backdrop, backdropHd, logo] = await Promise.all([img(d.poster_path, 'w500', 'poster'), img(d.backdrop_path, 'w780', 'bd'), img(d.backdrop_path, 'w1280', 'bdhd'), img(logoPath && logoPath.file_path, 'w500', 'logo')]);
+  const vids = ((d.videos && d.videos.results) || []).filter(v => v.site === 'YouTube' && /Trailer|Teaser/.test(v.type));
+  const fr = ((d.content_ratings && d.content_ratings.results) || []).find(r => r.iso_3166_1 === 'FR');
+  return {
+    tmdbId: d.id, tv: true, title: d.name, original: d.original_name, year: (d.first_air_date || '').slice(0, 4), release: d.first_air_date || '',
+    overview: d.overview || '', genres: (d.genres || []).map(g => g.name), runtime: (d.episode_run_time || [])[0] || 0, vote: d.vote_average || 0,
+    director: (d.created_by || []).map(c => c.name).slice(0, 2), cast: ((d.credits && d.credits.cast) || []).slice(0, 6).map(c => c.name),
+    seasonsCount: d.number_of_seasons || 0, trailer: (vids.find(v => v.iso_639_1 === 'fr') || vids[0] || {}).key || '', cert: fr ? fr.rating : '',
+    poster, backdrop, backdropHd, logo, seasons: {}, at: Date.now()
+  };
+}
+async function identifyEpisode(f) {
+  const show = await identifyShow(f.ep);
+  if (!show || !show.tmdbId) { metas[keyOf(f.path)] = { none: true, at: Date.now() }; return; }
+  if (!show.seasons[f.ep.s]) {
+    try {
+      const sd = await tmdb('/tv/' + show.tmdbId + '/season/' + f.ep.s);
+      show.seasons[f.ep.s] = (sd.episodes || []).map(e => ({ e: e.episode_number, name: e.name, overview: e.overview, still: e.still_path || '', runtime: e.runtime || 0, air: e.air_date || '' }));
+    } catch (e) { show.seasons[f.ep.s] = []; }
+    saveJson('shows.json', shows);
+  }
+  const e = (show.seasons[f.ep.s] || []).find(x => x.e === f.ep.e);
+  let still = '';
+  if (e && e.still) still = await download('https://image.tmdb.org/t/p/w500' + e.still, ud('img', 'tv' + show.tmdbId + '-s' + f.ep.s + 'e' + f.ep.e + path.extname(e.still))).catch(() => '');
+  metas[keyOf(f.path)] = { episode: true, showKey: f.ep.key, tmdbId: show.tmdbId, s: f.ep.s, e: f.ep.e, name: e ? e.name : '', overview: e ? e.overview : '', runtime: e ? e.runtime : show.runtime, still, at: Date.now() };
+  notify('show-updated', { key: f.ep.key, show });
+}
 async function details(id) {
   const d = await tmdb('/movie/' + id, { append_to_response: 'credits,videos,release_dates,images', include_video_language: 'fr,en', include_image_language: 'fr,en,null' });
   const img = (p, size, kind) => p ? download('https://image.tmdb.org/t/p/' + size + p, ud('img', id + '-' + kind + path.extname(p))).catch(() => '') : Promise.resolve('');
@@ -367,31 +505,126 @@ async function getSubs(file, spec) {
 }
 
 // ---------- watcher ----------
-function watch(dir) {
-  if (watcher) { try { watcher.close(); } catch (e) {} watcher = null; }
-  try {
-    watcher = fs.watch(dir, { recursive: true }, () => {
-      clearTimeout(watchTimer);
-      watchTimer = setTimeout(() => notify('library-changed'), 1200);
-    });
-    watcher.on('error', () => {});
-  } catch (e) {}
+function watchAll(dirs) {
+  for (const w of watchers) { try { w.close(); } catch (e) {} }
+  watchers = [];
+  for (const dir of dirs) {
+    try {
+      const w = fs.watch(dir, { recursive: true }, () => {
+        clearTimeout(watchTimer);
+        watchTimer = setTimeout(() => notify('library-changed'), 1200);
+      });
+      w.on('error', () => {});
+      watchers.push(w);
+    } catch (e) {}
+  }
+}
+function getDirs() {
+  if (!Array.isArray(config.dirs) || !config.dirs.length) config.dirs = [config.dir || defaultDir()];
+  return config.dirs;
 }
 
 // ---------- API used by both the app (IPC) and the LAN page (HTTP) ----------
+let state = { profiles: [], data: {} };
+// ---------- profiles with optional password ----------
+const tokens = new Map(); // token -> profile id
+const attempts = {};
+function publicProfile(p) { return { id: p.id, name: p.name, color: p.color || 0, theme: p.theme || 0, kid: !!p.kid, avatar: p.avatar || '', locked: !!p.pwHash }; }
+function setPw(p, pw) { p.pwSalt = crypto.randomBytes(16).toString('hex'); p.pwHash = crypto.scryptSync(pw, p.pwSalt, 32).toString('hex'); }
+function checkPw(p, pw) { const h = crypto.scryptSync(pw, p.pwSalt, 32); return crypto.timingSafeEqual(h, Buffer.from(p.pwHash, 'hex')); }
+function grantToken(pid) { const t = crypto.randomBytes(24).toString('hex'); tokens.set(t, pid); return t; }
+function needToken(pid, token) {
+  const p = state.profiles.find(x => x.id === pid);
+  if (!p) throw new Error('profil inconnu');
+  if (p.pwHash && tokens.get(token) !== pid) throw new Error('profil verrouillé');
+}
+
+let nowCache = null;
 const API = {
-  async defaultDir() { return config.dir || defaultDir(); },
-  async scan(dir) {
+  async defaultDir() { return getDirs()[0]; },
+  async dirs() { return getDirs(); },
+  async addDir(p) { if (p && !getDirs().some(d => d.toLowerCase() === p.toLowerCase())) { config.dirs.push(p); saveJson('config.json', config); } return getDirs(); },
+  async removeDir(p) { config.dirs = getDirs().filter(d => d !== p); if (!config.dirs.length) config.dirs = [defaultDir()]; saveJson('config.json', config); return getDirs(); },
+  async scan() {
     try {
-      dir = dir || config.dir || defaultDir();
-      if (dir !== config.dir) { config.dir = dir; saveJson('config.json', config); }
-      currentDir = dir;
-      await fsp.mkdir(dir, { recursive: true }).catch(() => {});
-      const list = await scan(dir);
-      watch(dir);
+      const dirs = getDirs();
+      currentDirs = dirs.slice();
+      await fsp.mkdir(dirs[0], { recursive: true }).catch(() => {});
+      const list = await scan();
+      watchAll(dirs);
       background();
-      return { ok: true, films: list, metas: Object.fromEntries(list.map(f => [f.path, metas[keyOf(f.path)] || null])) };
+      const showKeys = [...new Set(list.filter(f => f.ep).map(f => f.ep.key))];
+      return { ok: true, films: list, dirs, errors: list.errors, metas: Object.fromEntries(list.map(f => [f.path, metas[keyOf(f.path)] || null])), shows: Object.fromEntries(showKeys.map(k => [k, shows[k] || null])) };
     } catch (e) { return { ok: false, error: e.code || e.message }; }
+  },
+  async stateGet() { return { profiles: state.profiles.map(publicProfile) }; },
+  async unlockProfile(pid, pw) {
+    const p = state.profiles.find(x => x.id === pid);
+    if (!p) throw new Error('profil inconnu');
+    if (!p.pwHash) return grantToken(pid);
+    const a = attempts[pid] || (attempts[pid] = { n: 0, at: 0 });
+    if (a.n >= 5 && Date.now() - a.at < 60e3) throw new Error('trop d’essais, attends une minute');
+    if (Date.now() - a.at > 60e3) a.n = 0;
+    if (!checkPw(p, String(pw || ''))) { a.n++; a.at = Date.now(); throw new Error('mot de passe incorrect'); }
+    a.n = 0;
+    return grantToken(pid);
+  },
+  async profileData(pid, token) { needToken(pid, token); return state.data[pid] || {}; },
+  async profileSave(profile, token, password) {
+    if (!profile || typeof profile !== 'object') throw new Error('bad');
+    let p = state.profiles.find(x => x.id === profile.id);
+    if (p) needToken(p.id, token);
+    else {
+      if (state.profiles.length >= 8) throw new Error('8 profils maximum');
+      p = { id: 'p' + crypto.randomBytes(6).toString('hex') }; state.profiles.push(p);
+    }
+    p.name = String(profile.name || '').trim().slice(0, 20) || 'Profil';
+    p.color = Number(profile.color) || 0;
+    p.theme = Number(profile.theme) || 0;
+    p.kid = !!profile.kid;
+    if (typeof profile.avatar === 'string') p.avatar = profile.avatar.startsWith('data:image/') && profile.avatar.length < 300000 ? profile.avatar : '';
+    if (password !== undefined && password !== null) {
+      if (password === '') { delete p.pwHash; delete p.pwSalt; }
+      else { if (String(password).length < 4) throw new Error('4 caractères minimum'); setPw(p, String(password)); }
+    }
+    saveJson('state.json', state);
+    return { profile: publicProfile(p), token: grantToken(p.id) };
+  },
+  async profileDelete(pid, token) {
+    needToken(pid, token);
+    if (state.profiles.length < 2) throw new Error('il faut garder un profil');
+    state.profiles = state.profiles.filter(p => p.id !== pid); delete state.data[pid];
+    saveJson('state.json', state); return true;
+  },
+  async statePatch(pid, token, key, value) {
+    needToken(pid, token);
+    if (!/^[a-zA-Z]{1,20}$/.test(key)) throw new Error('bad key');
+    const json = JSON.stringify(value);
+    if (json && json.length > 2e6) throw new Error('trop gros');
+    state.data[pid] = state.data[pid] || {};
+    state.data[pid][key] = value;
+    saveJson('state.json', state);
+    return true;
+  },
+  async nowPlaying() {
+    if (nowCache && Date.now() - nowCache.at < 6 * 3600e3) return nowCache.list;
+    const map = r => ({ id: r.id, title: r.title, date: r.release_date || '', overview: r.overview || '', vote: r.vote_average || 0, poster: r.poster_path ? 'https://image.tmdb.org/t/p/w342' + r.poster_path : '' });
+    const [now, up] = await Promise.all([tmdb('/movie/now_playing', { region: 'FR' }), tmdb('/movie/upcoming', { region: 'FR' })]);
+    const list = { now: (now.results || []).map(map), soon: (up.results || []).map(map).filter(x => x.date >= new Date().toISOString().slice(0, 10)) };
+    nowCache = { at: Date.now(), list };
+    return list;
+  },
+  async tmdbShowSearch(q) {
+    const r = await tmdb('/search/tv', { query: q });
+    return (r.results || []).slice(0, 12).map(x => ({ id: x.id, title: x.name, year: (x.first_air_date || '').slice(0, 4), poster: x.poster_path ? 'https://image.tmdb.org/t/p/w185' + x.poster_path : '' }));
+  },
+  async tmdbShowSet(key, id) {
+    config.showOverrides = config.showOverrides || {};
+    config.showOverrides[key] = id; saveJson('config.json', config);
+    delete shows[key];
+    for (const f of films) if (f.ep && f.ep.key === key) delete metas[keyOf(f.path)];
+    background();
+    return true;
   },
   async probe(p) { if (!allowed(p)) throw new Error('forbidden'); return probe(p); },
   async keyframe(p, t) { if (!allowed(p)) throw new Error('forbidden'); return keyframeBefore(p, Number(t) || 0); },
@@ -409,7 +642,7 @@ const API = {
     saveJson('metas.json', metas);
     return metas[keyOf(p)];
   },
-  async settings() { return { tmdbKey: config.tmdbToken ? 'perso' : (secrets.tmdbToken ? 'intégrée' : 'aucune'), lan: !!config.lan, lanUrl: lanServer ? lanUrl() : '', remote: !!config.remote, remoteUrl: config.remoteUrl || '', hasToken: !!config.remoteToken, remoteStatus: remote.status, remoteError: remote.error }; },
+  async settings() { return { gpu: gpuEncoder || 'processeur', osKey: !!config.osKey, autostart: !!config.autostart, tray: !!config.tray, fullscreen: !!config.fullscreen, version: app.getVersion(), tmdbKey: config.tmdbToken ? 'perso' : (secrets.tmdbToken ? 'intégrée' : 'aucune'), lan: !!config.lan, lanUrl: lanServer ? lanUrl() : '', remote: !!config.remote, remoteUrl: config.remoteUrl || '', hasToken: !!config.remoteToken, remoteStatus: remote.status, remoteError: remote.error }; },
   async setRemote(on, token, url) {
     if (token) config.remoteToken = String(token).trim().replace(/^.*--token\s+/, '').replace(/^.*\s/, '');
     if (url != null) config.remoteUrl = String(url).trim().replace(/\/+$/, '');
@@ -419,6 +652,29 @@ const API = {
     if (config.remote) await startRemote();
     return { remote: config.remote, status: remote.status, error: remote.error };
   },
+  async setOption(k, v) {
+    if (!['autostart', 'tray', 'fullscreen'].includes(k)) throw new Error('bad');
+    config[k] = !!v; saveJson('config.json', config);
+    if (k === 'autostart' && app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] });
+    if (k === 'tray') { if (v) makeTray(); else if (tray) { tray.destroy(); tray = null; } }
+    return true;
+  },
+  async setOsKey(k) { config.osKey = String(k || '').trim(); saveJson('config.json', config); return true; },
+  async osSearch(p, lang) { return osSearch(p, lang); },
+  async osDownload(p, id, lang) { return osDownload(p, id, lang); },
+  async sprite(p) { return sprite(p); },
+  async hubSend(type, data, cid) { if (!['party', 'remote', 'status', 'hello'].includes(type)) throw new Error('bad'); hubBroadcast(type, data || {}, cid || 'web'); return true; },
+  async releaseNotes() {
+    const v = app.getVersion();
+    if (config.seenVersion === v) return null;
+    try {
+      const r = await fetch('https://api.github.com/repos/' + UPDATE_REPO + '/releases/tags/v' + v, { headers: { 'User-Agent': 'Blush' }, signal: AbortSignal.timeout(10000) });
+      if (!r.ok) return null;
+      const rel = await r.json();
+      return { version: v, notes: String(rel.body || '').replace(/sha256:.*$/im, '').trim() };
+    } catch (e) { return null; }
+  },
+  async notesSeen() { config.seenVersion = app.getVersion(); saveJson('config.json', config); return true; },
   async setTmdbKey(k) { config.tmdbToken = (k || '').trim(); saveJson('config.json', config); for (const key of Object.keys(metas)) if (metas[key] && (metas[key].error || metas[key].none)) delete metas[key]; background(); return true; },
   async setLan(on) { config.lan = !!on; saveJson('config.json', config); if (on) await startLan(); else if (!castState.player && !config.remote) stopLan(); return { lan: !!lanServer, lanUrl: lanServer ? lanUrl() : '' }; },
   async stopStreams() { killStreams(); return true; }
@@ -429,12 +685,42 @@ ipcMain.handle('api', async (_e, name, ...args) => {
   return API[name](...args);
 });
 ipcMain.handle('open-external', (_e, p) => allowed(p) ? shell.openPath(p) : 'forbidden');
-ipcMain.handle('open-url', (_e, u) => { if (/^https:\/\/(www\.)?(youtube\.com|themoviedb\.org)\//.test(u)) shell.openExternal(u); });
+ipcMain.handle('open-url', (_e, u) => { if (/^https:\/\/((www\.)?(youtube\.com|themoviedb\.org|opensubtitles\.com)\/|github\.com\/StarsBrand\/blush\/)/.test(u)) shell.openExternal(u); });
+const errLog = [];
+function logError(where, e) { errLog.push(new Date().toISOString().slice(11, 19) + ' ' + where + ' : ' + String(e && (e.stack || e.message) || e).slice(0, 300)); if (errLog.length > 15) errLog.shift(); }
+process.on('uncaughtException', e => logError('main', e));
+ipcMain.handle('log-error', (_e, msg) => { logError('page', msg); });
+ipcMain.handle('bug-report', () => {
+  const body = ['**Ce qui s\u2019est passé :**', '', '', '---', 'Blush ' + app.getVersion() + ' · Windows ' + os.release() + ' · encodeur ' + (gpuEncoder || 'processeur'), '', '```', ...errLog, '```'].join('\n');
+  shell.openExternal('https://github.com/StarsBrand/blush/issues/new?title=' + encodeURIComponent('Bug : ') + '&body=' + encodeURIComponent(body.slice(0, 6000)));
+});
+ipcMain.handle('hub-send', (_e, type, data) => { if (['party', 'remote', 'status', 'hello'].includes(type)) hubBroadcast(type, data || {}, 'desk'); });
 ipcMain.handle('reveal', (_e, p) => { if (allowed(p)) shell.showItemInFolder(p); return true; });
 ipcMain.handle('open-folder', (_e, p) => shell.openPath(p));
 ipcMain.handle('pick-folder', async (_e, current) => {
   const r = await dialog.showOpenDialog(win, { title: 'Choisir le dossier des films', defaultPath: current, properties: ['openDirectory', 'createDirectory'] });
   return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle('add-folder', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Ajouter un dossier de films', properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled) return null;
+  return API.addDir(r.filePaths[0]);
+});
+ipcMain.handle('backup-export', async () => {
+  const r = await dialog.showSaveDialog(win, { title: 'Sauvegarder Blush', defaultPath: 'blush-sauvegarde-' + new Date().toISOString().slice(0, 10) + '.json', filters: [{ name: 'Sauvegarde Blush', extensions: ['json'] }] });
+  if (r.canceled) return false;
+  await fsp.writeFile(r.filePath, JSON.stringify({ blush: 1, at: Date.now(), state, config: { dirs: config.dirs, overrides: config.overrides, showOverrides: config.showOverrides } }, null, 1));
+  return true;
+});
+ipcMain.handle('backup-import', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Restaurer une sauvegarde', filters: [{ name: 'Sauvegarde Blush', extensions: ['json'] }], properties: ['openFile'] });
+  if (r.canceled) return false;
+  const b = JSON.parse(await fsp.readFile(r.filePaths[0], 'utf8'));
+  if (!b || b.blush !== 1 || !b.state) throw new Error('fichier invalide');
+  state = { profiles: (b.state.profiles || []).filter(p => p && p.id), data: b.state.data || {} };
+  if (b.config) { for (const k of ['dirs', 'overrides', 'showOverrides']) if (b.config[k]) config[k] = b.config[k]; saveJson('config.json', config); }
+  saveJson('state.json', state);
+  return true;
 });
 ipcMain.handle('pick-poster', async (_e, filmPath, oldPoster) => {
   if (!allowed(filmPath)) return null;
@@ -451,20 +737,116 @@ ipcMain.handle('pick-poster', async (_e, filmPath, oldPoster) => {
 
 // ---------- Chromecast ----------
 const castState = { client: null, player: null, device: null, poll: null, allowed: new Set() };
-function castDiscover() {
+function ipv4s() { return Object.values(os.networkInterfaces()).flat().filter(n => n && n.family === 'IPv4' && !n.internal).map(n => n.address); }
+// Chromecast discovery: mDNS query sent on every network card (VPN or virtual cards can hide the right one)
+function mdnsDiscover(timeout) {
   return new Promise(resolve => {
-    let Bonjour;
-    try { ({ Bonjour } = require('bonjour-service')); } catch (e) { return resolve([]); }
-    const found = new Map();
-    let b;
-    try { b = new Bonjour(); } catch (e) { return resolve([]); }
-    const browser = b.find({ type: 'googlecast' }, s => {
-      const ip = (s.addresses || []).find(a => /^\d+\.\d+\.\d+\.\d+$/.test(a)) || (s.referer && s.referer.address);
-      if (!ip) return;
-      const txt = s.txt || {};
-      found.set(ip, { ip, port: s.port || 8009, name: txt.fn || s.name || 'Chromecast', model: txt.md || '' });
-    });
-    setTimeout(() => { try { browser.stop(); b.destroy(); } catch (e) {} resolve([...found.values()]); }, 4000);
+    let mdnsLib; try { mdnsLib = require('multicast-dns'); } catch (e) { return resolve([]); }
+    const found = new Map(), socks = [];
+    const ask = m => { try { m.query({ questions: [{ name: '_googlecast._tcp.local', type: 'PTR' }] }); } catch (e) {} };
+    for (const ip of ipv4s()) {
+      let m; try { m = mdnsLib({ interface: ip, reuseAddr: true }); } catch (e) { continue; }
+      m.on('error', () => {});
+      m.on('response', (res, rinfo) => {
+        const recs = [...(res.answers || []), ...(res.additionals || [])];
+        const srv = {}, txt = {}, aRec = {};
+        for (const r of recs) { if (r.type === 'SRV') srv[r.name] = r.data; if (r.type === 'TXT') txt[r.name] = r.data; if (r.type === 'A') aRec[r.name] = r.data; }
+        for (const r of recs.filter(x => x.type === 'PTR' && /_googlecast/i.test(x.name))) {
+          const inst = r.data, sv = srv[inst];
+          const ipA = (sv && aRec[sv.target]) || (rinfo && rinfo.address);
+          const t = {};
+          for (const buf of [].concat(txt[inst] || [])) { const str = buf.toString(); const i = str.indexOf('='); if (i > 0) t[str.slice(0, i)] = str.slice(i + 1); }
+          if (ipA && /^\d+\.\d+\.\d+\.\d+$/.test(ipA)) found.set(ipA, { type: 'cast', ip: ipA, port: sv ? sv.port : 8009, name: t.fn || String(inst).split('._')[0], model: t.md || '' });
+        }
+      });
+      ask(m); setTimeout(() => ask(m), 1200);
+      socks.push(m);
+    }
+    setTimeout(() => { socks.forEach(m => { try { m.destroy(); } catch (e) {} }); resolve([...found.values()]); }, timeout);
+  });
+}
+// DLNA / UPnP TVs (Samsung, LG, Sony…)
+const dgram = require('dgram');
+const xmlEsc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+const xmlDec = s => String(s || '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+async function dlnaDescribe(loc) {
+  const r = await fetch(loc, { signal: AbortSignal.timeout(4000) });
+  const x = await r.text();
+  const base = (/<URLBase>([^<]*)<\/URLBase>/i.exec(x) || [])[1] || loc;
+  const svc = type => {
+    for (const block of x.split(/<service>/i).slice(1)) {
+      if (block.includes(type)) { const c = (/<controlURL>([^<]*)<\/controlURL>/i.exec(block) || [])[1]; return c ? new URL(xmlDec(c), base).toString() : ''; }
+    }
+    return '';
+  };
+  const av = svc('urn:schemas-upnp-org:service:AVTransport:1');
+  if (!av) return null;
+  return { type: 'dlna', name: xmlDec((/<friendlyName>([^<]*)<\/friendlyName>/i.exec(x) || [])[1] || 'Télé'), model: xmlDec((/<modelName>([^<]*)<\/modelName>/i.exec(x) || [])[1] || ''), av, rc: svc('urn:schemas-upnp-org:service:RenderingControl:1'), id: loc };
+}
+function ssdpDiscover(timeout) {
+  return new Promise(resolve => {
+    const found = new Map(), socks = [];
+    const msg = Buffer.from('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n');
+    for (const ip of ipv4s()) {
+      const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      sock.on('error', () => {});
+      sock.on('message', (m, r) => { const loc = /^location:\s*(.+)$/im.exec(m.toString()); if (loc) found.set(loc[1].trim(), r.address); });
+      sock.bind(0, ip, () => { const send = () => { try { sock.send(msg, 0, msg.length, 1900, '239.255.255.250'); } catch (e) {} }; send(); setTimeout(send, 900); });
+      socks.push(sock);
+    }
+    setTimeout(async () => {
+      socks.forEach(x => { try { x.close(); } catch (e) {} });
+      const out = [];
+      for (const [loc, ip] of found) { try { const d = await dlnaDescribe(loc); if (d) out.push({ ...d, ip }); } catch (e) {} }
+      resolve(out);
+    }, timeout);
+  });
+}
+async function soap(url, service, action, args = {}) {
+  const body = `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:${action} xmlns:u="${service}">${Object.entries(args).map(([k, v]) => `<${k}>${xmlEsc(v)}</${k}>`).join('')}</u:${action}></s:Body></s:Envelope>`;
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/xml; charset="utf-8"', SOAPACTION: `"${service}#${action}"` }, body, signal: AbortSignal.timeout(8000) });
+  const t = await r.text();
+  if (!r.ok) throw new Error('DLNA ' + r.status);
+  return t;
+}
+const AVT = 'urn:schemas-upnp-org:service:AVTransport:1', RC = 'urn:schemas-upnp-org:service:RenderingControl:1';
+const dlna = { dev: null, poll: null, playing: false };
+const hms = t => { t = Math.max(0, Math.floor(t)); return Math.floor(t / 3600) + ':' + String(Math.floor(t / 60) % 60).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
+const unhms = s => { const p = String(s || '0').split(':').map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : 0; };
+function dlnaStop() { clearInterval(dlna.poll); dlna.poll = null; const d = dlna.dev; dlna.dev = null; if (d) soap(d.av, AVT, 'Stop', { InstanceID: 0 }).catch(() => {}); }
+async function dlnaLoad(dev, url, title) {
+  if (dlna.dev && dlna.dev.av !== dev.av) dlnaStop();
+  dlna.dev = dev;
+  const didl = `<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>${xmlEsc(title || 'Blush')}</dc:title><upnp:class>object.item.videoItem.movie</upnp:class><res protocolInfo="http-get:*:video/mp4:DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000">${xmlEsc(url)}</res></item></DIDL-Lite>`;
+  await soap(dev.av, AVT, 'Stop', { InstanceID: 0 }).catch(() => {});
+  await soap(dev.av, AVT, 'SetAVTransportURI', { InstanceID: 0, CurrentURI: url, CurrentURIMetaData: didl });
+  await soap(dev.av, AVT, 'Play', { InstanceID: 0, Speed: 1 });
+  dlna.playing = false;
+  clearInterval(dlna.poll);
+  dlna.poll = setInterval(async () => {
+    const d = dlna.dev; if (!d) return;
+    try {
+      const ti = await soap(d.av, AVT, 'GetTransportInfo', { InstanceID: 0 });
+      const st = (/<CurrentTransportState>([^<]*)</.exec(ti) || [])[1] || '';
+      const pi = await soap(d.av, AVT, 'GetPositionInfo', { InstanceID: 0 });
+      const t = unhms((/<RelTime>([^<]*)</.exec(pi) || [])[1]);
+      const map = { PLAYING: 'PLAYING', PAUSED_PLAYBACK: 'PAUSED', TRANSITIONING: 'BUFFERING' };
+      if (st === 'PLAYING') dlna.playing = true;
+      if ((st === 'STOPPED' || st === 'NO_MEDIA_PRESENT') && dlna.playing) { dlna.playing = false; notify('cast-status', { state: 'IDLE', idle: 'FINISHED' }); return; }
+      notify('cast-status', { state: map[st] || 'BUFFERING', time: t });
+    } catch (e) {}
+  }, 1000);
+}
+async function discoverDevices() {
+  const [casts, tvs] = await Promise.all([mdnsDiscover(4000), ssdpDiscover(4000)]);
+  const manual = (config.castManual || []).filter(m => !casts.some(c => c.ip === m.ip)).map(m => ({ type: 'cast', ip: m.ip, port: 8009, name: m.name || 'Chromecast ' + m.ip, model: 'ajouté par IP' }));
+  return [...casts, ...manual, ...tvs.filter(t => !casts.some(c => c.ip === t.ip))];
+}
+function castProbeIp(ip) {
+  return new Promise(resolve => {
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return resolve(false);
+    const sock = require('tls').connect({ host: ip, port: 8009, rejectUnauthorized: false, timeout: 4000 }, () => { sock.destroy(); resolve(true); });
+    sock.on('error', () => resolve(false)); sock.on('timeout', () => { sock.destroy(); resolve(false); });
   });
 }
 function ipFor(deviceIp) {
@@ -560,8 +942,34 @@ function shiftVtt(vtt, off) {
   return out.join('\n');
 }
 ipcMain.handle('cast', async (_e, action, arg) => {
-  if (action === 'discover') return castDiscover();
-  if (action === 'load') return castLoad(arg);
+  if (action === 'discover') return discoverDevices();
+  if (action === 'addIp') {
+    if (!(await castProbeIp(arg))) throw new Error('aucun Chromecast à cette adresse');
+    config.castManual = (config.castManual || []).filter(m => m.ip !== arg).concat({ ip: arg, name: 'Chromecast ' + arg });
+    saveJson('config.json', config); return true;
+  }
+  if (action === 'load') {
+    if (arg.device.type === 'dlna') {
+      await startLan(); if (!lanServer) throw new Error('port');
+      castState.allowed.add(arg.device.ip);
+      const base = `http://${ipFor(arg.device.ip)}:${LAN_PORT}`;
+      const url = arg.direct ? `${base}/media/file?p=${encodeURIComponent(arg.path)}` : `${base}/media/stream?p=${encodeURIComponent(arg.path)}&t=${arg.t.toFixed(3)}&a=${arg.a}&enc=1&n=${Date.now()}`;
+      await dlnaLoad(arg.device, url, arg.title);
+      if (arg.direct && arg.t > 1) setTimeout(() => soap(arg.device.av, AVT, 'Seek', { InstanceID: 0, Unit: 'REL_TIME', Target: hms(arg.t) }).catch(() => {}), 2500);
+      return true;
+    }
+    return castLoad(arg);
+  }
+  if (dlna.dev) {
+    const d = dlna.dev;
+    if (action === 'stop') { dlnaStop(); return true; }
+    if (action === 'play') return soap(d.av, AVT, 'Play', { InstanceID: 0, Speed: 1 }).then(() => true);
+    if (action === 'pause') return soap(d.av, AVT, 'Pause', { InstanceID: 0 }).then(() => true);
+    if (action === 'seek') return soap(d.av, AVT, 'Seek', { InstanceID: 0, Unit: 'REL_TIME', Target: hms(arg) }).then(() => true);
+    if (action === 'volume' && d.rc) return soap(d.rc, RC, 'SetVolume', { InstanceID: 0, Channel: 'Master', DesiredVolume: Math.round(arg * 100) }).then(() => true);
+    if (action === 'mute' && d.rc) return soap(d.rc, RC, 'SetMute', { InstanceID: 0, Channel: 'Master', DesiredMute: arg ? 1 : 0 }).then(() => true);
+    return false;
+  }
   if (action === 'stop') return castCmd('stop');
   return castCmd(action, arg);
 });
@@ -603,6 +1011,14 @@ function lanIp() {
 }
 const lanUrl = () => `http://${lanIp()}:${LAN_PORT}`;
 function sendJson(res, code, data) { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); }
+const hubClients = new Set();
+function hubBroadcast(type, data, from) {
+  const payload = { ...data, from };
+  const msg = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const c of hubClients) if (c.cid !== from) { try { c.res.write(msg); } catch (e) {} }
+  if (from !== 'desk') notify('hub', { type, data: payload });
+}
+setInterval(() => { for (const c of hubClients) { try { c.res.write(': ping\n\n'); } catch (e) {} } }, 25000);
 function lanHandler(req, res) {
   const u = new URL(req.url, 'http://x');
   const q = u.searchParams;
@@ -619,6 +1035,14 @@ function lanHandler(req, res) {
   const ok = local ? (config.remote && !!req.headers['cf-access-jwt-assertion']) : (config.lan || (castState.allowed.has(from) && u.pathname.startsWith('/media/')));
   if (!ok) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(local ? 'Accès refusé : configure Cloudflare Access sur ce domaine.' : 'Accès refusé'); }
   (async () => {
+    if (u.pathname === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+      res.write('retry: 3000\n\n');
+      const c = { cid: String(q.get('cid') || 'web').slice(0, 40), res };
+      hubClients.add(c);
+      req.on('close', () => hubClients.delete(c));
+      return;
+    }
     if (u.pathname === '/media/subs') {
       if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }); return res.end(); }
       const vtt = shiftVtt(await getSubs(p, JSON.parse(q.get('spec') || '{}')), parseFloat(q.get('off')) || 0);
@@ -629,9 +1053,8 @@ function lanHandler(req, res) {
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
       const args = q.get('args') ? JSON.parse(q.get('args')) : [];
-      const open = ['defaultDir', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams'];
+      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'hubSend'];
       if (!open.includes(name)) return sendJson(res, 403, { error: 'forbidden' });
-      if (name === 'scan') args[0] = config.dir || defaultDir();
       if (name === 'stopStreams') return sendJson(res, 200, true);
       try { sendJson(res, 200, await API[name](...args)); } catch (e) { sendJson(res, 500, { error: e.message }); }
       return;
@@ -693,6 +1116,28 @@ ipcMain.handle('install-update', () => {
   return true;
 });
 
+// ---------- tray ----------
+let tray = null;
+app.isQuitting = false;
+function showWin() { if (!win) return createWindow(); win.show(); if (win.isMinimized()) win.restore(); win.focus(); }
+function makeTray() {
+  if (tray) return;
+  try {
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png')).resize({ width: 16, height: 16 }));
+    tray.setToolTip('Blush');
+    const menu = () => Menu.buildFromTemplate([
+      { label: 'Ouvrir Blush', click: showWin },
+      { label: config.lan ? 'Partage Wi-Fi actif' : 'Partage Wi-Fi désactivé', enabled: false },
+      { label: config.remote ? 'Accès à distance : ' + (remote.status === 'on' ? 'connecté' : remote.status) : 'Accès à distance désactivé', enabled: false },
+      { type: 'separator' },
+      { label: 'Quitter Blush', click: () => { app.isQuitting = true; app.quit(); } }
+    ]);
+    tray.setContextMenu(menu());
+    tray.on('click', showWin);
+    tray.on('right-click', () => tray.setContextMenu(menu()));
+  } catch (e) { tray = null; }
+}
+
 // ---------- window ----------
 function createWindow() {
   nativeTheme.themeSource = 'dark';
@@ -706,23 +1151,33 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true }
   });
   win.removeMenu();
-  win.once('ready-to-show', () => win.show());
+  const hidden = process.argv.includes('--hidden') && config.tray;
+  win.once('ready-to-show', () => { if (!hidden) { win.show(); if (config.fullscreen) win.setFullScreen(true); } });
+  win.on('close', e => { if (config.tray && !app.isQuitting) { e.preventDefault(); win.hide(); } });
+  win.on('closed', () => { win = null; });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
 }
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('second-instance', showWin);
+app.on('before-quit', () => { app.isQuitting = true; });
 
 app.whenReady().then(async () => {
   config = loadJson('config.json', {});
   probes = loadJson('probes.json', {});
   metas = loadJson('metas.json', {});
-  currentDir = config.dir || defaultDir();
+  currentDirs = getDirs().slice();
+  shows = loadJson('shows.json', {});
+  state = loadJson('state.json', { profiles: [], data: {} });
   protocol.handle('media', protocolHandler);
+  // YouTube embeds (trailers) need a web referrer
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://www.youtube-nocookie.com/*', 'https://www.youtube.com/*'] }, (d, cb) => { d.requestHeaders.Referer = 'https://blush.app/'; cb({ requestHeaders: d.requestHeaders }); });
+  detectGpu();
+  if (config.tray) makeTray();
   if (config.lan) await startLan();
   if (config.remote) startRemote();
   createWindow();
   setTimeout(checkUpdate, 8000);
   setInterval(checkUpdate, 6 * 3600e3);
 });
-app.on('window-all-closed', () => { try { if (castState.player) castState.client.stop(castState.player, () => {}); } catch (e) {} killStreams(); stopRemote(); app.quit(); });
+app.on('window-all-closed', () => { if (config.tray && !app.isQuitting) return; dlnaStop(); try { if (castState.player) castState.client.stop(castState.player, () => {}); } catch (e) {} killStreams(); stopRemote(); app.quit(); });

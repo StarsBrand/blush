@@ -2,40 +2,57 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' media: data: blob: https://image.tmdb.org; media-src 'self' media: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self'">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' media: data: blob: https://image.tmdb.org; media-src 'self' media: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self'; frame-src https://www.youtube-nocookie.com">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0e0a0d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Blush">
 <title>Blush</title>
 <link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
   <a class="logo" href="#" id="home" aria-label="Accueil">
-    <svg viewBox="0 0 28 28" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc2dc"/><stop offset="1" stop-color="#ff5fa2"/></linearGradient></defs><path d="M8 6.2c0-1.4 1.5-2.2 2.7-1.5l12.1 7.8c1.1.7 1.1 2.3 0 3L10.7 23.3C9.5 24 8 23.2 8 21.8z" fill="url(#lg)"/></svg>
+    <svg viewBox="0 0 28 28" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--soft)"/><stop offset="1" stop-color="var(--pink)"/></linearGradient></defs><path d="M8 6.2c0-1.4 1.5-2.2 2.7-1.5l12.1 7.8c1.1.7 1.1 2.3 0 3L10.7 23.3C9.5 24 8 23.2 8 21.8z" fill="url(#lg)"/></svg>
     <span>blush</span>
   </a>
-  <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Titre, acteur, genre…" autocomplete="off" aria-label="Rechercher"></label>
+  <nav class="tabs" id="tabs">
+    <button data-view="home" aria-current="page">Accueil</button>
+    <button data-view="films">Films</button>
+    <button data-view="series">Séries</button>
+    <button data-view="list">Ma liste</button>
+    <button data-view="cinema">Au cinéma</button>
+    <button data-view="stats">Stats</button>
+  </nav>
+  <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="« action années 90 », « avec Jennifer Lawrence »…" autocomplete="off" aria-label="Rechercher"></label>
   <button class="icon" id="openSet" aria-label="Réglages"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
   <button class="avatar sm" id="meBtn" aria-label="Changer de profil"></button>
 </header>
 <div class="banner" id="banner"><span id="bannerTx"></span><button class="btn pri" id="bannerBtn" hidden></button></div>
-<section class="hero" id="hero"></section>
-<main id="rows"></main>
+<div id="view">
+  <section class="hero" id="hero"></section>
+  <main id="rows"></main>
+</div>
 
-<div class="ov" id="detail" role="dialog" aria-modal="true" aria-label="Fiche du film"><div class="sheet" id="sheet"></div></div>
+<div class="ov" id="detail" role="dialog" aria-modal="true" aria-label="Fiche"><div class="sheet" id="sheet"></div></div>
 
 <div class="ov" id="settings" role="dialog" aria-modal="true" aria-label="Réglages">
-  <div class="set">
+  <div class="set wide">
     <button class="icon x" data-close aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <h3>Réglages</h3>
     <div class="desk-only">
-      <label for="dirIn">Dossier des films</label>
-      <div class="pickrow"><input id="dirIn" type="text" spellcheck="false" readonly><button class="btn sec" id="pickDir">Changer</button></div>
-      <p>Blush lit ce dossier et ses sous-dossiers, et se met à jour toute seule. Sous-titres : pose un .srt au même nom que le film (Mon film.fr.srt).</p>
-      <label for="lanTog">Regarder sur la télé ou le téléphone</label>
+      <h4>Bibliothèque</h4>
+      <div id="dirList"></div>
+      <div class="acts"><button class="btn sec" id="addDir">Ajouter un dossier</button></div>
+      <p>Sous-titres : pose un .srt au même nom que le film (Mon film.fr.srt). Séries : nomme les fichiers avec S01E01.</p>
+
+      <h4>Regarder ailleurs</h4>
+      <label for="lanTog">Télé ou téléphone sur le même Wi-Fi</label>
       <div class="toggle-row"><button class="switch" id="lanTog" role="switch" aria-checked="false"><i></i></button><span id="lanTx">Désactivé</span></div>
-      <div class="lan" id="lanBox" hidden><div class="qr" id="qr"></div><div><p>Sur le même Wi-Fi, ouvre cette adresse dans le navigateur de ta télé ou de ton téléphone :</p><p class="url" id="lanUrl"></p><p>Windows peut te demander d’autoriser Blush sur le réseau : accepte pour les réseaux privés. Le PC doit rester allumé.</p></div></div>
+      <div class="lan" id="lanBox" hidden><div class="qr" id="qr"></div><div><p>Ouvre cette adresse dans le navigateur de ta télé ou de ton téléphone :</p><p class="url" id="lanUrl"></p><p>Sur téléphone, « Ajouter à l’écran d’accueil » installe Blush comme une appli. Le PC doit rester allumé.</p></div></div>
       <label for="remTog">Accès à distance avec mot de passe</label>
       <div class="toggle-row"><button class="switch" id="remTog" role="switch" aria-checked="false"><i></i></button><span id="remTx">Désactivé</span></div>
       <div class="lan" id="remBox" hidden><div style="flex:1">
@@ -46,12 +63,27 @@
         <div class="acts" style="margin-top:12px"><button class="btn pri" id="remSave">Connecter</button></div>
       </div></div>
       <p id="remInfo" hidden></p>
+
+      <h4>Démarrage</h4>
+      <div class="toggle-row"><button class="switch" data-opt="autostart" role="switch" aria-checked="false"><i></i></button><span>Lancer Blush au démarrage de Windows</span></div>
+      <div class="toggle-row"><button class="switch" data-opt="tray" role="switch" aria-checked="false"><i></i></button><span>Rester dans la zone de notification à la fermeture (le partage continue)</span></div>
+      <div class="toggle-row"><button class="switch" data-opt="fullscreen" role="switch" aria-checked="false"><i></i></button><span>Ouvrir en plein écran</span></div>
+
+      <h4>Services</h4>
       <label for="keyIn">Clé TMDB (affiches et infos)</label>
       <div class="pickrow"><input id="keyIn" type="password" spellcheck="false" placeholder="Clé intégrée utilisée"><button class="btn sec" id="saveKey">Enregistrer</button></div>
+      <label for="osIn">Clé OpenSubtitles (sous-titres automatiques)</label>
+      <div class="pickrow"><input id="osIn" type="password" spellcheck="false" placeholder="Aucune clé"><button class="btn sec" id="saveOs">Enregistrer</button></div>
+      <p>Clé gratuite : crée un compte sur opensubtitles.com puis « API consumers » > « New consumer ».</p>
     </div>
-    <p class="web-only">Tu regardes Blush depuis un autre appareil. Les réglages se font sur le PC.</p>
+    <h4>Affichage</h4>
+    <div class="toggle-row"><button class="switch" data-local="trailer" role="switch" aria-checked="true"><i></i></button><span>Bande-annonce automatique sur l’accueil</span></div>
+    <div class="toggle-row"><button class="switch" data-local="tv" role="switch" aria-checked="false"><i></i></button><span>Mode télé (gros éléments, navigation aux flèches)</span></div>
+    <p class="web-only">Tu regardes Blush depuis un autre appareil. Les réglages avancés se font sur le PC.</p>
+    <h4>Compte</h4>
+    <div class="acts"><button class="btn sec" id="switchProfile">Changer de profil</button><button class="btn sec" id="editMe">Modifier mon profil</button><button class="btn sec" id="resetProgress">Effacer mon historique</button></div>
+    <div class="acts desk-only"><button class="btn sec" id="backupOut">Sauvegarder</button><button class="btn sec" id="backupIn">Restaurer une sauvegarde</button><button class="btn sec" id="bugBtn">Signaler un bug</button></div>
     <p class="desk-only" id="ver" style="margin-top:14px"></p>
-    <div class="acts"><button class="btn sec desk-only" id="openDir">Ouvrir le dossier</button><button class="btn sec" id="switchProfile">Changer de profil</button><button class="btn sec" id="resetProgress">Effacer mon historique</button></div>
   </div>
 </div>
 
@@ -66,30 +98,84 @@
   <div class="set">
     <button class="icon x" id="profClose" aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <h3 id="profTitle">Nouveau profil</h3>
+    <div class="prof-top"><button class="avatar big" id="profAv" aria-label="Changer la photo"></button><div><button class="btn sec" id="profPhoto">Choisir une photo</button><button class="btn sec" id="profPhotoDel" hidden>Retirer</button></div></div>
+    <input type="file" id="profFile" accept="image/*" hidden>
     <label for="profName">Prénom</label>
     <input id="profName" class="field" type="text" maxlength="20" autocomplete="off">
-    <label>Couleur</label>
+    <label>Couleur de l’avatar</label>
     <div class="swatches" id="swatches"></div>
+    <label>Thème de l’appli</label>
+    <div class="swatches" id="themes"></div>
+    <label for="profPw">Mot de passe du profil</label>
+    <input id="profPw" class="field" type="password" autocomplete="new-password" placeholder="Laisser vide pour ne rien changer">
+    <div class="toggle-row" id="pwOffRow" hidden><button class="switch" id="pwOff" role="switch" aria-checked="false"><i></i></button><span>Retirer le mot de passe</span></div>
+    <div class="toggle-row"><button class="switch" id="profKid" role="switch" aria-checked="false"><i></i></button><span>Profil enfant (films tous publics et jusqu’à 10 ans)</span></div>
+    <p class="err" id="profErr" hidden></p>
     <div class="acts"><button class="btn pri" id="profSave">Enregistrer</button><button class="btn sec" id="profDel" hidden>Supprimer</button></div>
+  </div>
+</div>
+<div class="ov" id="lock" role="dialog" aria-modal="true" aria-label="Mot de passe">
+  <div class="set narrow">
+    <button class="icon x" id="lockClose" aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <div class="lock-av" id="lockAv"></div>
+    <h3 id="lockTitle">Profil verrouillé</h3>
+    <label for="lockPw">Mot de passe</label>
+    <input id="lockPw" class="field" type="password" autocomplete="current-password">
+    <p class="err" id="lockErr" hidden></p>
+    <div class="acts"><button class="btn pri" id="lockGo">Entrer</button></div>
+  </div>
+</div>
+<div class="ov" id="notes" role="dialog" aria-modal="true" aria-label="Nouveautés">
+  <div class="set">
+    <button class="icon x" data-close aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <h3 id="notesTitle">Nouveautés</h3>
+    <div id="notesBody" class="notes"></div>
+    <div class="acts"><button class="btn pri" data-close>Super</button></div>
   </div>
 </div>
 
 <div class="player" id="player" hidden>
-  <video id="vid" preload="auto" playsinline></video>
+  <video id="vid" preload="auto" playsinline crossorigin="anonymous"></video>
   <div class="subs" id="subs" aria-live="off"></div>
   <div class="spin" id="spin" hidden></div>
   <div class="pbig" id="pbig" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.5c0-1 1.1-1.6 1.9-1.1l10 6.5c.8.5.8 1.7 0 2.2l-10 6.5c-.8.5-1.9-.1-1.9-1.1z"/></svg></div>
   <div class="ptop">
     <button class="icon" id="pBack" aria-label="Retour"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
     <div><p class="ptitle" id="pTitle"></p><p class="psub" id="pSub"></p></div>
+    <span class="party-badge" id="partyBadge" hidden>Watch party</span>
   </div>
+  <button class="skip" id="pSkip" hidden></button>
   <div class="pmsg" id="pMsg" hidden><p id="pMsgTx"></p><div class="acts"><button class="btn pri desk-only" id="pExt">Ouvrir avec mon lecteur</button><button class="btn sec" id="pMsgClose">Fermer</button></div></div>
-  <div class="pmenu" id="pCastMenu" hidden><div><h4>Diffuser sur</h4><div id="mCast"></div></div></div>
+  <div class="pmenu" id="pCastMenu" hidden><div><h4>Diffuser sur</h4><div id="mCast"></div><div class="pickrow mini"><input id="castIp" class="field" placeholder="Adresse IP du Chromecast" inputmode="decimal"><button class="btn sec" id="castAdd">Ajouter</button></div></div></div>
   <div class="castov" id="castOv" hidden><div class="cbg" id="castBg"></div><div class="cin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6"/><path d="M3 13a6 6 0 0 1 6 6M3 16.5A2.5 2.5 0 0 1 5.5 19"/><circle cx="3.5" cy="19" r=".8" fill="currentColor"/></svg><p>Lecture sur</p><h3 id="castName"></h3><button class="btn sec" id="castStop">Arrêter la diffusion</button></div></div>
-  <div class="pmenu" id="pMenu" hidden><div><h4>Langue</h4><div id="mAudio"></div></div><div><h4>Sous-titres</h4><div id="mSubs"></div></div></div>
+  <div class="pmenu" id="pMenu" hidden><div><h4>Langue</h4><div id="mAudio"></div></div><div><h4>Sous-titres</h4><div id="mSubs"></div><div id="mOs"></div></div></div>
+  <div class="pmenu" id="pOpts" hidden>
+    <div>
+      <h4>Lecture</h4>
+      <p class="olbl">Vitesse</p><div class="seg" id="oSpeed"></div>
+      <p class="olbl">Luminosité</p><input type="range" id="oBright" min="0.6" max="1.4" step="0.05" aria-label="Luminosité">
+      <div class="toggle-row"><button class="switch" id="oDialog" role="switch" aria-checked="false"><i></i></button><span>Dialogues renforcés</span></div>
+      <p class="olbl">Mise en veille</p><div class="seg" id="oSleep"></div>
+      <p class="olbl web-only">Qualité</p><div class="seg web-only" id="oQual"></div>
+    </div>
+    <div>
+      <h4>Sous-titres</h4>
+      <p class="olbl">Taille</p><div class="seg" id="oSize"></div>
+      <p class="olbl">Fond</p><div class="seg" id="oBg"></div>
+      <p class="olbl">Couleur</p><div class="seg" id="oCol"></div>
+      <p class="olbl">Décalage <b id="oOffTx">0,0 s</b></p><div class="seg"><button id="oOffM">−0,5 s</button><button id="oOff0">0</button><button id="oOffP">+0,5 s</button></div>
+      <h4 style="margin-top:14px">Ensemble</h4>
+      <button class="btn sec" id="partyBtn">Lancer une watch party</button>
+    </div>
+  </div>
   <div class="pnext" id="pNext" hidden></div>
+  <div class="keys" id="keys" hidden><div class="set narrow"><h3>Raccourcis</h3><table><tbody>
+    <tr><td>Espace / K</td><td>Lecture, pause</td></tr><tr><td>← →</td><td>−10 s / +10 s</td></tr><tr><td>↑ ↓</td><td>Volume</td></tr>
+    <tr><td>F</td><td>Plein écran</td></tr><tr><td>M</td><td>Couper le son</td></tr><tr><td>L</td><td>Langue et sous-titres</td></tr>
+    <tr><td>P</td><td>Image dans l’image</td></tr><tr><td>&lt; &gt;</td><td>Vitesse</td></tr><tr><td>N</td><td>Passer l’intro</td></tr><tr><td>?</td><td>Cette aide</td></tr><tr><td>Échap</td><td>Retour</td></tr>
+  </tbody></table><div class="acts"><button class="btn sec" id="keysClose">Fermer</button></div></div></div>
   <div class="pbot">
-    <div class="seek" id="seek"><div class="buf" id="buf"></div><div class="done" id="done"></div><div class="knob" id="knob"></div><div class="tip" id="tip"></div></div>
+    <div class="seek" id="seek"><div class="buf" id="buf"></div><div class="done" id="done"></div><div class="marks" id="marks"></div><div class="knob" id="knob"></div><div class="tip" id="tip"><div class="tipimg" id="tipImg"></div><span id="tipTx"></span></div></div>
     <div class="pctl">
       <button class="pb" id="pPlay" aria-label="Lecture / pause"></button>
       <button class="pb" id="pBk" aria-label="Reculer de 10 secondes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.7M4 4v4.7h4.7"/><text x="12" y="15.5" text-anchor="middle" font-size="7" fill="currentColor" stroke="none" font-family="Inter">10</text></svg></button>
@@ -97,14 +183,18 @@
       <button class="pb" id="pMute" aria-label="Couper le son"></button>
       <input type="range" id="pVol" min="0" max="1" step="0.05" aria-label="Volume">
       <span class="ptime" id="pTime">0:00 / 0:00</span>
-      <button class="pb desk-only" id="pCast" aria-label="Diffuser sur un Chromecast"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6"/><path d="M3 13a6 6 0 0 1 6 6M3 16.5A2.5 2.5 0 0 1 5.5 19"/><circle cx="3.5" cy="19" r=".8" fill="currentColor"/></svg></button>
+      <span class="spacer"></span>
+      <button class="pb" id="pNextEp" aria-label="Épisode suivant" hidden><svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 6.2c0-.9 1-1.4 1.7-.9l8.6 5.8c.6.4.6 1.4 0 1.8l-8.6 5.8c-.7.5-1.7 0-1.7-.9z"/><rect x="17" y="5" width="2.4" height="14" rx="1"/></svg></button>
+      <button class="pb" id="pCast" aria-label="Diffuser sur une télé"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6"/><path d="M3 13a6 6 0 0 1 6 6M3 16.5A2.5 2.5 0 0 1 5.5 19"/><circle cx="3.5" cy="19" r=".8" fill="currentColor"/></svg></button>
+      <button class="pb" id="pPip" aria-label="Image dans l’image"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor"/></svg></button>
+      <button class="pb" id="pGear" aria-label="Réglages de lecture"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
       <button class="pb wide" id="pLang" aria-label="Langue et sous-titres"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 11h4M13 11h4M7 15h7"/></svg><span>Langue et sous-titres</span></button>
-      <button class="pb wide desk-only" id="pOut">Mon lecteur</button>
       <button class="pb" id="pFull" aria-label="Plein écran"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     </div>
   </div>
 </div>
 
+<div class="remote" id="remote" hidden></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="vendor/qrcode.js"></script>
 <script src="app.js"></script>

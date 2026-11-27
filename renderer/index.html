@@ -28,6 +28,7 @@
     <button data-view="stats">Stats</button>
   </nav>
   <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="« action années 90 », « avec Jennifer Lawrence »…" autocomplete="off" aria-label="Rechercher"></label>
+  <button class="icon" id="pickBtn" aria-label="Que regarder ce soir ?" title="Que regarder ce soir ?"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></button>
   <button class="icon" id="openSet" aria-label="Réglages"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
   <button class="avatar sm" id="meBtn" aria-label="Changer de profil"></button>
 </header>
@@ -78,11 +79,13 @@
     </div>
     <h4>Affichage</h4>
     <div class="toggle-row"><button class="switch" data-local="trailer" role="switch" aria-checked="true"><i></i></button><span>Bande-annonce automatique sur l’accueil</span></div>
+    <div class="toggle-row"><button class="switch" data-local="dyn" role="switch" aria-checked="true"><i></i></button><span>Couleur dynamique : les fiches et le lecteur prennent la teinte de l’affiche</span></div>
     <div class="toggle-row"><button class="switch" data-local="tv" role="switch" aria-checked="false"><i></i></button><span>Mode télé (gros éléments, navigation aux flèches)</span></div>
     <p class="web-only">Tu regardes Blush depuis un autre appareil. Les réglages avancés se font sur le PC.</p>
     <h4>Compte</h4>
     <div class="acts"><button class="btn sec" id="switchProfile">Changer de profil</button><button class="btn sec" id="editMe">Modifier mon profil</button><button class="btn sec" id="resetProgress">Effacer mon historique</button></div>
-    <div class="acts desk-only"><button class="btn sec" id="backupOut">Sauvegarder</button><button class="btn sec" id="backupIn">Restaurer une sauvegarde</button><button class="btn sec" id="bugBtn">Signaler un bug</button></div>
+    <div class="acts desk-only"><button class="btn sec" id="backupOut">Sauvegarder</button><button class="btn sec" id="backupIn">Restaurer une sauvegarde</button><button class="btn sec" id="backupOpen">Sauvegardes auto</button><button class="btn sec" id="bugBtn">Signaler un bug</button></div>
+    <p class="desk-only">Une sauvegarde de tes profils est faite automatiquement chaque jour (7 derniers jours conservés).</p>
     <p class="desk-only" id="ver" style="margin-top:14px"></p>
   </div>
 </div>
@@ -131,6 +134,24 @@
     <div class="acts"><button class="btn pri" id="lockGo">Entrer</button></div>
   </div>
 </div>
+<div class="ov" id="pick" role="dialog" aria-modal="true" aria-label="Que regarder ce soir">
+  <div class="set wide">
+    <button class="icon x" data-close aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <h3>Que regarder ce soir ?</h3>
+    <p class="olbl">Temps disponible</p><div class="seg" id="pkTime"></div>
+    <p class="olbl">Envie de</p><div class="seg" id="pkMood"></div>
+    <div class="toggle-row"><button class="switch" id="pkUnseen" role="switch" aria-checked="true"><i></i></button><span>Seulement ce que je n’ai pas vu</span></div>
+    <div class="pkres" id="pkRes"></div>
+    <div class="acts"><button class="btn pri" id="pkGo">Me proposer 3 idées</button><button class="btn sec" id="duoOpen">Soirée à deux</button></div>
+  </div>
+</div>
+<div class="ov" id="duo" role="dialog" aria-modal="true" aria-label="Soirée à deux">
+  <div class="set wide">
+    <button class="icon x" data-close aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <h3>Soirée à deux</h3>
+    <div id="duoBody"></div>
+  </div>
+</div>
 <div class="ov" id="notes" role="dialog" aria-modal="true" aria-label="Nouveautés">
   <div class="set">
     <button class="icon x" data-close aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -141,6 +162,7 @@
 </div>
 
 <div class="player" id="player" hidden>
+  <canvas class="amb" id="amb" width="48" height="27" aria-hidden="true"></canvas>
   <video id="vid" preload="auto" playsinline crossorigin="anonymous"></video>
   <div class="subs" id="subs" aria-live="off"></div>
   <div class="spin" id="spin" hidden></div>
@@ -161,6 +183,9 @@
       <p class="olbl">Vitesse</p><div class="seg" id="oSpeed"></div>
       <p class="olbl">Luminosité</p><input type="range" id="oBright" min="0.6" max="1.4" step="0.05" aria-label="Luminosité">
       <div class="toggle-row"><button class="switch" id="oDialog" role="switch" aria-checked="false"><i></i></button><span>Dialogues renforcés</span></div>
+      <div class="toggle-row"><button class="switch" id="oAmb" role="switch" aria-checked="false"><i></i></button><span>Ambilight (halo de couleur)</span></div>
+      <p class="olbl">Boucle de scène <b id="oLoopTx"></b></p><div class="seg"><button id="oLoopA">Début ici</button><button id="oLoopB">Fin ici</button><button id="oLoopX">Effacer</button></div>
+      <p class="olbl">Décalage audio <b id="oAdTx">0 ms</b></p><div class="seg"><button id="oAdM5">−0,5 s</button><button id="oAdM1">−0,1 s</button><button id="oAd0">0</button><button id="oAdP1">+0,1 s</button><button id="oAdP5">+0,5 s</button></div>
       <p class="olbl">Mise en veille</p><div class="seg" id="oSleep"></div>
       <p class="olbl web-only">Qualité</p><div class="seg web-only" id="oQual"></div>
     </div>
@@ -169,7 +194,9 @@
       <p class="olbl">Taille</p><div class="seg" id="oSize"></div>
       <p class="olbl">Fond</p><div class="seg" id="oBg"></div>
       <p class="olbl">Couleur</p><div class="seg" id="oCol"></div>
-      <p class="olbl">Décalage <b id="oOffTx">0,0 s</b></p><div class="seg"><button id="oOffM">−0,5 s</button><button id="oOff0">0</button><button id="oOffP">+0,5 s</button></div>
+      <p class="olbl">Police</p><div class="seg" id="oFont"></div>
+      <p class="olbl">Position</p><div class="seg" id="oPos"></div>
+      <p class="olbl">Décalage <b id="oOffTx">0,0 s</b></p><div class="seg"><button id="oOffM">−0,5 s</button><button id="oOffM1">−0,1 s</button><button id="oOff0">0</button><button id="oOffP1">+0,1 s</button><button id="oOffP">+0,5 s</button></div>
       <h4 style="margin-top:14px">Ensemble</h4>
       <button class="btn sec" id="partyBtn">Lancer une watch party</button>
     </div>

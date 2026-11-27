@@ -158,6 +158,7 @@ function serveStream(file, q) {
   const qh = parseInt(q.get('q'), 10) || 0; // 720 / 480 : reduced quality for slow connections
   const enc = q.get('enc') === '1' || qh > 0;
   const hevc = q.get('vc') === 'hevc';
+  const ad = Math.max(-5000, Math.min(5000, parseInt(q.get('ad'), 10) || 0)); // audio delay in ms (+ = later)
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
   if (enc && gpuEncoder) args.push('-hwaccel', 'auto');
   if (t > 0) args.push('-ss', t.toFixed(3));
@@ -166,6 +167,8 @@ function serveStream(file, q) {
     if (qh) args.push('-vf', `scale=-2:'min(${qh},ih)'`, '-maxrate', qh >= 720 ? '3M' : '1.5M', '-bufsize', qh >= 720 ? '6M' : '3M');
     args.push(...encoderArgs(), '-bf', '0', '-pix_fmt', 'yuv420p', '-g', '48');
   } else { args.push('-c:v', 'copy'); if (hevc) args.push('-tag:v', 'hvc1'); }
+  if (ad > 0) args.push('-af', `adelay=${ad}:all=1`);
+  else if (ad < 0) args.push('-af', `atrim=start=${(-ad / 1000).toFixed(3)},asetpts=PTS-STARTPTS`);
   args.push('-c:a', 'aac', '-b:a', qh && qh < 720 ? '128k' : '192k', '-ac', '2', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1',
     '-avoid_negative_ts', 'make_zero', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '2000000', 'pipe:1');
   const proc = spawn(FFMPEG, args, { windowsHide: true });
@@ -217,6 +220,36 @@ async function detectGpu() {
       gpuEncoder = name; return;
     } catch (e) {}
   }
+}
+
+
+// ---------- dominant accent colour of an image (for the dynamic UI tint) ----------
+let accents = {};
+function accentOf(file) {
+  if (accents[file]) return Promise.resolve(accents[file]);
+  return new Promise(resolve => {
+    execFile(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-i', file, '-vf', 'scale=16:16:flags=area', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { encoding: 'buffer', maxBuffer: 1 << 20, timeout: 15000, windowsHide: true }, (err, out) => {
+      if (err || !out || out.length < 768) return resolve(null);
+      let best = null, bs = -1;
+      for (let i = 0; i + 2 < out.length; i += 3) {
+        const r = out[i] / 255, g = out[i + 1] / 255, b = out[i + 2] / 255;
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+        const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+        const score = sat * Math.min(1, mx * 1.6) * (l > 0.92 ? 0.2 : 1);
+        if (score > bs) {
+          bs = score;
+          let h = 0;
+          if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+          best = { h: Math.round(((h * 60) + 360) % 360), s: sat };
+        }
+      }
+      if (!best || bs < 0.08) return resolve(null);
+      const s = Math.round(Math.max(55, Math.min(95, best.s * 100 + 15)));
+      const res = { pink: `hsl(${best.h} ${s}% 64%)`, soft: `hsl(${best.h} ${Math.max(45, s - 15)}% 84%)` };
+      accents[file] = res; saveJson('accents.json', accents);
+      resolve(res);
+    });
+  });
 }
 
 // ---------- seek-bar thumbnails ----------
@@ -726,6 +759,7 @@ const API = {
   async osSearch(p, lang) { return osSearch(p, lang); },
   async osDownload(p, id, lang) { return osDownload(p, id, lang); },
   async sprite(p) { return sprite(p); },
+  async accent(p) { if (!allowed(p)) throw new Error('forbidden'); return accentOf(p); },
   async hubSend(type, data, cid) { if (!['party', 'remote', 'status', 'hello'].includes(type)) throw new Error('bad'); hubBroadcast(type, data || {}, cid || 'web'); return true; },
   async releaseNotes() {
     const v = app.getVersion();
@@ -775,6 +809,7 @@ ipcMain.handle('backup-export', async () => {
   await fsp.writeFile(r.filePath, JSON.stringify({ blush: 1, at: Date.now(), state, config: { dirs: config.dirs, overrides: config.overrides, showOverrides: config.showOverrides } }, null, 1));
   return true;
 });
+ipcMain.handle('open-backups', async () => { const d = ud('backups'); fs.mkdirSync(d, { recursive: true }); await shell.openPath(d); return true; });
 ipcMain.handle('backup-import', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Restaurer une sauvegarde', filters: [{ name: 'Sauvegarde Blush', extensions: ['json'] }], properties: ['openFile'] });
   if (r.canceled) return false;
@@ -960,13 +995,13 @@ async function castLoad(o) {
   const base = `http://${ipFor(dev.ip)}:${LAN_PORT}`;
   const url = o.direct
     ? `${base}/media/file?p=${encodeURIComponent(o.path)}`
-    : `${base}/media/stream?p=${encodeURIComponent(o.path)}&t=${o.t.toFixed(3)}&a=${o.a}${o.enc ? '&enc=1' : ''}&n=${Date.now()}`;
+    : `${base}/media/stream?p=${encodeURIComponent(o.path)}&t=${o.t.toFixed(3)}&a=${o.a}${o.enc ? '&enc=1' : ''}${o.ad ? '&ad=' + o.ad : ''}&n=${Date.now()}`;
   const media = {
     contentId: url, contentType: 'video/mp4', streamType: 'BUFFERED',
     metadata: { type: 0, metadataType: 1, title: o.title || 'Blush', images: o.image ? [{ url: `${base}/media/file?p=${encodeURIComponent(o.image)}` }] : [] }
   };
   if (o.sub) {
-    media.tracks = [{ trackId: 1, type: 'TEXT', trackContentId: `${base}/media/subs?p=${encodeURIComponent(o.path)}&spec=${encodeURIComponent(JSON.stringify(o.sub))}&off=${o.direct ? 0 : o.t}`, trackContentType: 'text/vtt', name: o.subName || 'Sous-titres', language: o.subLang || 'fr', subtype: 'SUBTITLES' }];
+    media.tracks = [{ trackId: 1, type: 'TEXT', trackContentId: `${base}/media/subs?p=${encodeURIComponent(o.path)}&spec=${encodeURIComponent(JSON.stringify(o.sub))}&off=${o.direct ? 0 : (o.off != null ? o.off : o.t)}`, trackContentType: 'text/vtt', name: o.subName || 'Sous-titres', language: o.subLang || 'fr', subtype: 'SUBTITLES' }];
     media.textTrackStyle = { backgroundColor: '#00000099', foregroundColor: '#FFFFFFFF', edgeType: 'DROP_SHADOW', fontScale: 1.1 };
   }
   return new Promise((resolve, reject) => {
@@ -1116,7 +1151,7 @@ function lanHandler(req, res) {
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
       const args = q.get('args') ? JSON.parse(q.get('args')) : [];
-      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer'];
+      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'accent', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer'];
       if (!open.includes(name)) return sendJson(res, 403, { error: 'forbidden' });
       if (name === 'stopStreams') return sendJson(res, 200, true);
       try { sendJson(res, 200, await API[name](...args)); } catch (e) { sendJson(res, 500, { error: e.message }); }
@@ -1222,6 +1257,20 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
 }
+
+// ---------- automatic daily backup of profiles and settings (keeps the last 7) ----------
+function autoBackup() {
+  try {
+    const dir = ud('backups'); fs.mkdirSync(dir, { recursive: true });
+    const day = new Date().toISOString().slice(0, 10), file = path.join(dir, 'blush-auto-' + day + '.json');
+    if (!fs.existsSync(file) && state && state.profiles && state.profiles.length) {
+      fs.writeFileSync(file, JSON.stringify({ blush: 1, at: Date.now(), state, config: { dirs: config.dirs, overrides: config.overrides, showOverrides: config.showOverrides } }));
+    }
+    const all = fs.readdirSync(dir).filter(f => /^blush-auto-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
+    for (const f of all.slice(0, Math.max(0, all.length - 7))) { try { fs.unlinkSync(path.join(dir, f)); } catch (e) {} }
+    config.lastAutoBackup = Date.now();
+  } catch (e) {}
+}
 app.on('second-instance', showWin);
 app.on('before-quit', () => { app.isQuitting = true; });
 
@@ -1229,6 +1278,7 @@ app.whenReady().then(async () => {
   config = loadJson('config.json', {});
   probes = loadJson('probes.json', {});
   metas = loadJson('metas.json', {});
+  accents = loadJson('accents.json', {});
   currentDirs = getDirs().slice();
   shows = loadJson('shows.json', {});
   state = loadJson('state.json', { profiles: [], data: {} });
@@ -1241,6 +1291,8 @@ app.whenReady().then(async () => {
   if (config.remote) startRemote();
   createWindow();
   setTimeout(checkUpdate, 8000);
+  setTimeout(autoBackup, 15000);
+  setInterval(autoBackup, 30 * 60e3);
   setInterval(checkUpdate, 6 * 3600e3);
 });
 app.on('window-all-closed', () => { if (config.tray && !app.isQuitting) return; dlnaStop(); try { if (castState.player) castState.client.stop(castState.player, () => {}); } catch (e) {} killStreams(); stopRemote(); app.quit(); });

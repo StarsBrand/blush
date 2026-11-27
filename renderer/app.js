@@ -19,13 +19,13 @@ const api = desk || (isWeb ? {
   keyframe: (p, t) => call('keyframe', p, t), subs: (p, s) => call('subs', p, s), stopStreams: async () => true, on() {},
   stateGet: () => call('stateGet'), unlockProfile: (id, pw) => call('unlockProfile', id, pw), profileData: (id, t) => call('profileData', id, t),
   profileSave: (p, t, pw) => call('profileSave', p, t, pw), profileDelete: (id, t) => call('profileDelete', id, t),
-  statePatch: (id, t, k, v) => call('statePatch', id, t, k, v), nowPlaying: () => call('nowPlaying'), reviews: k => call('reviews', k), ratingStats: () => call('ratingStats'), groupSave: (t, g) => call('groupSave', t, g), groupDelete: (t, id) => call('groupDelete', t, id), profileMove: (t, p, g) => call('profileMove', t, p, g), adminClearPassword: (t, p) => call('adminClearPassword', t, p), adminTransfer: (t, p) => call('adminTransfer', t, p), sprite: p => call('sprite', p),
+  statePatch: (id, t, k, v) => call('statePatch', id, t, k, v), nowPlaying: () => call('nowPlaying'), reviews: k => call('reviews', k), ratingStats: () => call('ratingStats'), groupSave: (t, g) => call('groupSave', t, g), groupDelete: (t, id) => call('groupDelete', t, id), profileMove: (t, p, g) => call('profileMove', t, p, g), adminClearPassword: (t, p) => call('adminClearPassword', t, p), adminTransfer: (t, p) => call('adminTransfer', t, p), sprite: p => call('sprite', p), accent: p => call('accent', p),
   hubSend: (t, d) => call('hubSend', t, d, CID)
 } : null);
 const URLS = {
   file: (p, v, dl) => desk ? 'media://file/' + enc(p) + (v ? '?v=' + v : '') : '/media/file?p=' + enc(p) + (v ? '&v=' + v : '') + (dl ? '&dl=1' : ''),
   stream: (p, o) => {
-    const qs = 't=' + o.t.toFixed(3) + '&a=' + o.a + (o.enc ? '&enc=1' : '') + (o.vc ? '&vc=' + o.vc : '') + (o.q ? '&q=' + o.q : '') + '&n=' + Date.now();
+    const qs = 't=' + o.t.toFixed(3) + '&a=' + o.a + (o.enc ? '&enc=1' : '') + (o.vc ? '&vc=' + o.vc : '') + (o.q ? '&q=' + o.q : '') + (o.ad ? '&ad=' + o.ad : '') + '&n=' + Date.now();
     return desk ? 'media://stream/' + enc(p) + '?' + qs : '/media/stream?p=' + enc(p) + '&' + qs;
   }
 };
@@ -516,6 +516,9 @@ function openDetail(f) {
   const pr = f.probe;
   const langs = pr ? [...new Set(pr.audios.map(a => langName(a.lang)).filter(Boolean))].join(', ') : '';
   const bd = badges(f);
+  tint($('#sheet'), f);
+  const runMin = p && p.d ? (p.d - p.t) / 60 : (m && m.runtime) || (pr && pr.duration ? pr.duration / 60 : 0);
+  const endTxt = runMin ? '<p class="endat">Si tu lances maintenant, fini à ' + new Date(Date.now() + runMin * 60000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + '</p>' : '';
   $('#sheet').innerHTML = '<button class="icon x" data-close aria-label="Fermer">' + ICON.close + '</button>' + art(f, '', heroImg(f)) +
     '<div class="in">' + (m && m.logo ? '<img class="logo-img" alt="' + esc(T(f)) + '" src="' + esc(URLS.file(m.logo)) + '">' : '<h3>' + esc(T(f)) + '</h3>') +
     '<p class="meta">' + line.map(x => String(x).startsWith('<') ? x : esc(x)).join(' · ') + (bd.length ? ' ' + bd.map(b => '<span class="badge">' + b + '</span>').join('') : '') + '</p>' +
@@ -524,7 +527,7 @@ function openDetail(f) {
     (p ? '<button class="btn sec" data-act="restart">Depuis le début</button>' : '') +
     '<button class="btn sec round" data-mylist="' + esc(k) + '" title="Ma liste" aria-label="Ma liste">' + (D.list[k] ? ICON.check : ICON.plus) + '</button>' +
     (m && m.trailer ? (desk ? '<button class="btn sec" data-act="trailer">Bande-annonce</button>' : '<a class="btn sec" target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=' + esc(m.trailer) + '">Bande-annonce</a>') : '') +
-    '<button class="btn sec" data-act="watched">' + (D.watched[f.path] ? 'Marquer non vu' : 'Marquer comme vu') + '</button>' + colPicker(k) + '</div>' +
+    '<button class="btn sec" data-act="watched">' + (D.watched[f.path] ? 'Marquer non vu' : 'Marquer comme vu') + '</button>' + colPicker(k) + '</div>' + endTxt +
     (f.versions ? '<div class="langs"><span>Version</span>' + f.versions.map(v => '<button data-version="' + esc(v.id) + '" aria-pressed="' + (v === f) + '">' + esc([(v.probe && v.probe.height ? v.probe.height + 'p' : ''), v.name.split('.').pop().toUpperCase(), fmtSize(v.size)].filter(Boolean).join(' · ')) + '</button>').join('') + '</div>' : '') +
     (pr && pr.audios.length > 1 ? '<div class="langs"><span>Langue</span>' + pr.audios.map(a => '<button data-alang="' + a.i + '" aria-pressed="' + (a.i === pickAudio(pr, f)) + '">' + esc(langName(a.lang) || 'Piste ' + (a.i + 1)) + (a.title ? ' (' + esc(a.title) + ')' : '') + '</button>').join('') + '</div>' : '') +
     (m && m.overview ? '<p class="over">' + esc(m.overview) + '</p>' : '<p class="over">' + (desk && !m ? 'Pas encore d’infos pour ce film. Si Blush s’est trompé ou n’a rien trouvé, utilise « Corriger le film ».' : '') + '</p>') +
@@ -548,6 +551,7 @@ function openShow(key, season) {
   const line = [m && m.year, m && m.cert ? '<span class="pill">' + esc(m.cert) + '</span>' : '', seasons.length + (seasons.length > 1 ? ' saisons' : ' saison'), m && m.vote ? ICON.star + ' ' + m.vote.toFixed(1).replace('.', ',') + '/10' : ''].filter(Boolean);
   const img = m && m.backdropHd ? URLS.file(m.backdropHd) : cardImg(s.eps[0]);
   const fake = { ep: s.eps[0].ep, path: s.eps[0].path, extSubs: [], probe: null };
+  tint($('#sheet'), s.eps[0]);
   $('#sheet').innerHTML = '<button class="icon x" data-close aria-label="Fermer">' + ICON.close + '</button>' + art(fake, '', img) +
     '<div class="in">' + (m && m.logo ? '<img class="logo-img" alt="' + esc(showTitle(s)) + '" src="' + esc(URLS.file(m.logo)) + '">' : '<h3>' + esc(showTitle(s)) + '</h3>') +
     '<p class="meta">' + line.map(x => String(x).startsWith('<') ? x : esc(x)).join(' · ') + '</p>' +
@@ -703,6 +707,8 @@ function pickAudio(pr, f) {
   if (!pr.audios.length) return 0;
   const fp = f && D.filmPrefs[f.path];
   if (fp && fp.a != null && pr.audios.some(a => a.i === fp.a)) return fp.a;
+  const sal = showPrefGet(f, 'al');
+  if (sal) { const a = pr.audios.find(x => (x.lang || '').toLowerCase() === sal || x.title.toLowerCase() === sal); if (a) return a.i; }
   const want = D.prefs.audioLang;
   if (want) { const a = pr.audios.find(x => (x.lang || '').toLowerCase() === want || x.title.toLowerCase() === want); if (a) return a.i; }
   const fr = pr.audios.find(x => isFr(x.lang) || /\bvf/i.test(x.title));
@@ -710,6 +716,10 @@ function pickAudio(pr, f) {
   const d = pr.audios.find(x => x.def);
   return d ? d.i : 0;
 }
+const showKeyOf = f => f && f.ep ? 'show:' + f.ep.key : '';
+const showPrefGet = (f, k) => { const key = showKeyOf(f), sp = key && D.filmPrefs[key]; return sp ? sp[k] : undefined; };
+const showPrefSet = (f, k, v) => { const key = showKeyOf(f); if (key) filmPref({ path: key }, k, v); };
+const adOf = f => (f && (D.filmPrefs[f.path] || {}).ad) || 0;
 const filmPref = (f, k, v) => { D.filmPrefs[f.path] = Object.assign(D.filmPrefs[f.path] || {}, { [k]: v }); saveP('filmPrefs'); };
 async function openPlayer(f, fromStart, opts = {}) {
   if (!api) return;
@@ -717,7 +727,8 @@ async function openPlayer(f, fromStart, opts = {}) {
   if (keepCast) P.cast = null;
   closeAll();
   stopTrailer();
-  P.film = f; P.forceStream = false; P.enc = false; P.cues = []; P.subKey = 'off'; P.sprite = null; P.skipped = {};
+  P.film = f; P.forceStream = false; P.enc = false; P.cues = []; P.subKey = 'off'; P.sprite = null; P.skipped = {}; P.ab = { a: null, b: null };
+  tint(P.el, f); applyAmb();
   D.seen[f.path] = Date.now(); saveP('seen');
   D.stats.plays = D.stats.plays || {}; D.stats.plays[f.path] = (D.stats.plays[f.path] || 0) + 1;
   $('#pTitle').textContent = f.ep ? T(f) : T(f);
@@ -753,7 +764,8 @@ function quality() {
 async function load(t) {
   const f = P.film, pr = P.pr, id = ++P.loadId;
   P.q = quality();
-  const direct = pr.direct && P.audio === (pr.audios[0] ? pr.audios[0].i : 0) && !P.forceStream && !P.q;
+  const ad = adOf(f);
+  const direct = pr.direct && P.audio === (pr.audios[0] ? pr.audios[0].i : 0) && !P.forceStream && !P.q && !ad;
   $('#spin').hidden = false;
   clearTimeout(P.checkT);
   if (direct) {
@@ -773,7 +785,7 @@ async function load(t) {
     const k = encode ? t : await api.keyframe(f.path, ss).catch(() => ss);
     if (id !== P.loadId) return;
     P.offset = k;
-    P.v.src = URLS.stream(f.path, { t: encode ? t : ss, a: P.audio, enc: encode, vc: pr.vcodec === 'hevc' ? 'hevc' : '', q: P.q });
+    P.v.src = URLS.stream(f.path, { t: encode ? t : ss, a: P.audio, ad, enc: encode, vc: pr.vcodec === 'hevc' ? 'hevc' : '', q: P.q });
     P.v.playbackRate = store.get('speed', 1);
     P.v.play().catch(() => {});
   }
@@ -807,7 +819,8 @@ function paintPlayer() {
   let b = 0; const v = P.v; for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 1) b = v.buffered.end(i);
   b += P.mode === 'stream' ? P.offset : 0;
   $('#buf').style.width = (d ? Math.min(100, b / d * 100) : 0) + '%';
-  $('#pTime').textContent = fmtTime(t) + ' / ' + fmtTime(d) + (P.sleepEnd ? ' · veille ' + (P.sleepEnd === -1 ? 'à la fin' : Math.max(0, Math.ceil((P.sleepEnd - Date.now()) / 60000)) + ' min') : '');
+  const endAt = d && playing() ? ' · fini à ' + new Date(Date.now() + Math.max(0, d - t) / (P.v.playbackRate || 1) * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
+  $('#pTime').textContent = fmtTime(t) + ' / ' + fmtTime(d) + endAt + (P.sleepEnd ? ' · veille ' + (P.sleepEnd === -1 ? 'à la fin' : Math.max(0, Math.ceil((P.sleepEnd - Date.now()) / 60000)) + ' min') : '');
   skipButton(t, d);
 }
 function paintButtons() {
@@ -839,7 +852,9 @@ const fullscreen = () => { if (document.fullscreenElement) document.exitFullscre
 const INTRO = /intro|opening|ouverture|g[ée]n[ée]rique(?! de fin)|op$/i, CREDITS = /credits|cr[ée]dits|g[ée]n[ée]rique de fin|ending|end$|ed$/i;
 function drawMarks() {
   const d = P.dur, ch = (P.pr && P.pr.chapters) || [];
-  $('#marks').innerHTML = d && ch.length > 1 ? ch.slice(1).map(c => '<i style="left:' + (c.start / d * 100) + '%"></i>').join('') : '';
+  const ab = P.ab || {};
+  $('#marks').innerHTML = (d && ch.length > 1 ? ch.slice(1).map(c => '<i style="left:' + (c.start / d * 100) + '%"></i>').join('') : '') +
+    (d && ab.a != null ? '<b class="ab" style="left:' + (ab.a / d * 100) + '%;width:' + (ab.b != null ? (ab.b - ab.a) / d * 100 : 0) + '%"></b>' : '');
 }
 function skipTarget(t, d) {
   const ch = (P.pr && P.pr.chapters) || [];
@@ -899,6 +914,7 @@ function loop() {
       const c = P.cues.find(x => x.s <= t && x.e >= t) || null;
       if (c !== lastCue) { lastCue = c; $('#subs').innerHTML = c ? cueHtml(c.text) : ''; }
     } else if (lastCue) { lastCue = null; $('#subs').innerHTML = ''; }
+    if (P.ab && P.ab.a != null && P.ab.b != null && P.dragging === false && playing() && cur() >= P.ab.b) seekTo(P.ab.a);
     trackStats();
     P.raf = requestAnimationFrame(tick);
   };
@@ -913,6 +929,12 @@ function subOptions() {
 function autoSubs() {
   const fp = D.filmPrefs[P.film.path];
   if (fp && fp.s) { if (fp.s !== 'off' && subOptions().some(x => x.key === fp.s)) setSub(fp.s, true); return; }
+  const ssl = showPrefGet(P.film, 'sl');
+  if (ssl != null) {
+    if (ssl === 'off') return;
+    const o2 = subOptions().find(x => (x.lang || '').toLowerCase() === ssl && !x.forced);
+    if (o2) { setSub(o2.key, true); return; }
+  }
   const want = D.prefs.subLang;
   if (!want || want === 'off') return;
   const o = subOptions().find(x => (x.lang || '').toLowerCase() === want && !x.forced);
@@ -920,7 +942,7 @@ function autoSubs() {
 }
 async function setSub(key, silent) {
   P.subKey = key; P.cues = []; $('#subs').innerHTML = '';
-  if (!silent) { D.prefs.subLang = key === 'off' ? 'off' : ((subOptions().find(x => x.key === key) || {}).lang || '').toLowerCase(); saveP('prefs'); filmPref(P.film, 's', key); }
+  if (!silent) { D.prefs.subLang = key === 'off' ? 'off' : ((subOptions().find(x => x.key === key) || {}).lang || '').toLowerCase(); saveP('prefs'); filmPref(P.film, 's', key); showPrefSet(P.film, 'sl', key === 'off' ? 'off' : ((subOptions().find(x => x.key === key) || {}).lang || '').toLowerCase()); }
   buildMenu();
   if (P.cast) { castLoadAt(cur()); if (key === 'off') return; }
   if (key === 'off') return;
@@ -977,6 +999,8 @@ function showNext(n) {
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 const SIZES = [['S', 0.8], ['M', 1], ['L', 1.25], ['XL', 1.55]];
 const BGS = [['Aucun', 'transparent'], ['Léger', '#0008'], ['Opaque', '#000e']];
+const FONTS = [['Standard', 'Inter,sans-serif'], ['Moderne', 'Sora,Inter,sans-serif'], ['Classique', 'Georgia,serif'], ['Machine', 'Consolas,monospace']];
+const POS = [['Bas', 'Bas'], ['Remonté', 'Remonté'], ['Haut', 'Haut']];
 const COLS = [['Blanc', '#fff'], ['Jaune', '#ffe14d'], ['Rose', 'var(--soft)']];
 function applyLook() {
   const sp = store.get('speed', 1);
@@ -985,6 +1009,9 @@ function applyLook() {
   s.style.setProperty('--ss', (SIZES.find(x => x[0] === store.get('subSize', 'M')) || SIZES[1])[1]);
   s.style.setProperty('--sbg', (BGS.find(x => x[0] === store.get('subBg', 'Léger')) || BGS[1])[1]);
   s.style.setProperty('--sc', (COLS.find(x => x[0] === store.get('subCol', 'Blanc')) || COLS[0])[1]);
+  s.style.setProperty('--sf', (FONTS.find(x => x[0] === store.get('subFont', 'Standard')) || FONTS[0])[1]);
+  s.classList.toggle('sp-up', store.get('subPos', 'Bas') === 'Remonté');
+  s.classList.toggle('sp-top', store.get('subPos', 'Bas') === 'Haut');
 }
 function buildOpts() {
   const seg = (id, items, curv, attr) => { $(id).innerHTML = items.map(([v, t]) => '<button data-' + attr + '="' + esc(v) + '" aria-pressed="' + (String(curv) === String(v)) + '">' + esc(t) + '</button>').join(''); };
@@ -994,6 +1021,11 @@ function buildOpts() {
   seg('#oSize', SIZES.map(s => [s[0], s[0]]), store.get('subSize', 'M'), 'ssize');
   seg('#oBg', BGS.map(s => [s[0], s[0]]), store.get('subBg', 'Léger'), 'sbg');
   seg('#oCol', COLS.map(s => [s[0], s[0]]), store.get('subCol', 'Blanc'), 'scol');
+  seg('#oFont', FONTS.map(s => [s[0], s[0]]), store.get('subFont', 'Standard'), 'sfont');
+  seg('#oPos', POS.map(s => [s[0], s[0]]), store.get('subPos', 'Bas'), 'spos');
+  $('#oAmb').setAttribute('aria-checked', String(!!store.get('amb', false)));
+  const ab = P.ab || {}; $('#oLoopTx').textContent = ab.a == null ? '' : fmtTime(ab.a) + (ab.b != null ? ' → ' + fmtTime(ab.b) : ' → …');
+  $('#oAdTx').textContent = (adOf(P.film) / 1000).toFixed(1).replace('.', ',') + ' s';
   $('#oBright').value = store.get('bright', 1);
   $('#oDialog').setAttribute('aria-checked', String(!!store.get('dialog', false)));
   $('#oOffTx').textContent = subOff().toFixed(1).replace('.', ',') + ' s';
@@ -1007,8 +1039,19 @@ $('#pOpts').addEventListener('click', e => {
   else if (b.dataset.ssize) { store.set('subSize', b.dataset.ssize); applyLook(); }
   else if (b.dataset.sbg) { store.set('subBg', b.dataset.sbg); applyLook(); }
   else if (b.dataset.scol) { store.set('subCol', b.dataset.scol); applyLook(); }
+  else if (b.dataset.sfont) { store.set('subFont', b.dataset.sfont); applyLook(); }
+  else if (b.dataset.spos) { store.set('subPos', b.dataset.spos); applyLook(); }
+  else if (b.id === 'oAmb') { store.set('amb', !store.get('amb', false)); applyAmb(); }
+  else if (b.id === 'oLoopA') { P.ab = { a: cur(), b: null }; drawMarks(); toast('Début de la boucle posé'); }
+  else if (b.id === 'oLoopB') { if (!P.ab || P.ab.a == null) toast('Pose d’abord le début'); else if (cur() <= P.ab.a + 1) toast('Avance un peu avant de poser la fin'); else { P.ab.b = cur(); drawMarks(); toast('Boucle active'); } }
+  else if (b.id === 'oLoopX') { P.ab = { a: null, b: null }; drawMarks(); }
+  else if (/^oAd/.test(b.id || '')) {
+    const st = { oAdM5: -500, oAdM1: -100, oAdP1: 100, oAdP5: 500 }[b.id];
+    const nv = b.id === 'oAd0' ? 0 : Math.max(-5000, Math.min(5000, adOf(P.film) + st));
+    filmPref(P.film, 'ad', nv); clearTimeout(P.adT); P.adT = setTimeout(() => { if (P.film) reload(cur()); }, 700);
+  }
   else if (b.id === 'oDialog') { store.set('dialog', !store.get('dialog', false)); dialogBoost(); }
-  else if (b.id === 'oOffM' || b.id === 'oOffP' || b.id === 'oOff0') { filmPref(P.film, 'off', b.id === 'oOff0' ? 0 : Math.round((subOff() + (b.id === 'oOffP' ? 0.5 : -0.5)) * 10) / 10); }
+  else if (/^oOff/.test(b.id || '')) { const st = { oOffM: -0.5, oOffM1: -0.1, oOffP1: 0.1, oOffP: 0.5 }[b.id]; filmPref(P.film, 'off', b.id === 'oOff0' ? 0 : Math.round((subOff() + st) * 10) / 10); }
   else if (b.id === 'partyBtn') { if (party.on) leaveParty(); else startParty(); }
   buildOpts();
 });
@@ -1090,7 +1133,7 @@ $('#pMenu').addEventListener('click', e => {
   const a = e.target.closest('[data-audio]'), s = e.target.closest('[data-sub]'), o = e.target.closest('[data-os]'), od = e.target.closest('[data-osdl]');
   if (a) {
     const i = Number(a.dataset.audio);
-    if (i !== P.audio) { const tr = P.pr.audios.find(x => x.i === i); D.prefs.audioLang = (tr.lang || tr.title || '').toLowerCase(); saveP('prefs'); filmPref(P.film, 'a', i); P.audio = i; reload(cur()); toast('Langue : ' + (langName(tr.lang) || 'piste ' + (i + 1))); }
+    if (i !== P.audio) { const tr = P.pr.audios.find(x => x.i === i); D.prefs.audioLang = (tr.lang || tr.title || '').toLowerCase(); saveP('prefs'); filmPref(P.film, 'a', i); showPrefSet(P.film, 'al', (tr.lang || tr.title || '').toLowerCase()); P.audio = i; reload(cur()); toast('Langue : ' + (langName(tr.lang) || 'piste ' + (i + 1))); }
     buildMenu();
   } else if (s) setSub(s.dataset.sub);
   else if (o) osFind(o.dataset.os);
@@ -1164,7 +1207,8 @@ async function castLoadAt(t) {
   $('#spin').hidden = false;
   const ext = f.name.split('.').pop().toLowerCase();
   const first = pr.audios[0] ? pr.audios[0].i : 0;
-  const direct = pr.direct && ['mp4', 'm4v', 'webm'].includes(ext) && P.audio === first && pr.vcodec !== 'hevc';
+  const ad = adOf(f);
+  const direct = pr.direct && ['mp4', 'm4v', 'webm'].includes(ext) && P.audio === first && pr.vcodec !== 'hevc' && !ad;
   const encode = !pr.vcopy || pr.vcodec === 'hevc' || c.device.type === 'dlna';
   const ss = t <= 0.5 ? 0 : t;
   const k = direct || encode ? t : await api.keyframe(f.path, ss).catch(() => ss);
@@ -1173,7 +1217,7 @@ async function castLoadAt(t) {
   const so = P.subKey !== 'off' ? subOptions().find(x => x.key === P.subKey) : null;
   const m = f.ep ? showMeta(f.ep.key) : meta(f);
   try {
-    await desk.cast('load', { device: c.device, path: f.path, t: direct || encode ? t : ss, a: P.audio, enc: encode, direct, title: f.ep ? T(f) + ' ' + epCode(f) : T(f), image: m && (m.backdropHd || m.backdrop) || f.thumb || '', sub: so ? so.spec : null, subName: so ? so.label : '', subLang: so ? (so.lang || 'fr').slice(0, 2) : '' });
+    await desk.cast('load', { device: c.device, path: f.path, t: direct || encode ? t : ss, off: direct ? 0 : k, ad, a: P.audio, enc: encode, direct, title: f.ep ? T(f) + ' ' + epCode(f) : T(f), image: m && (m.backdropHd || m.backdrop) || f.thumb || '', sub: so ? so.spec : null, subName: so ? so.label : '', subLang: so ? (so.lang || 'fr').slice(0, 2) : '' });
   } catch (e) {
     if (P.cast !== c) return;
     toast('Diffusion impossible sur ' + c.device.name + '. Lecture reprise ici.');
@@ -1538,7 +1582,7 @@ $('#editMe').onclick = () => { if (me) { closeAll(); editProfile(me); } };
 // =====================================================================
 async function openSettings() {
   $('#settings').classList.add('on');
-  $$('[data-local]').forEach(b => b.setAttribute('aria-checked', String(!!store.get(b.dataset.local, b.dataset.local === 'trailer'))));
+  $$('[data-local]').forEach(b => b.setAttribute('aria-checked', String(!!store.get(b.dataset.local, b.dataset.local === 'trailer' || b.dataset.local === 'dyn'))));
   if (!desk) {
     if (!$('#remoteBtn')) { const b = document.createElement('button'); b.className = 'btn sec'; b.id = 'remoteBtn'; b.textContent = 'Télécommande du PC'; b.onclick = openRemote; $('#switchProfile').parentNode.prepend(b); }
     return;
@@ -1601,6 +1645,7 @@ if (desk) {
   $('#backupOut').onclick = async () => { if (await desk.backupExport()) toast('Sauvegarde enregistrée'); };
   $('#backupIn').onclick = async () => { try { if (await desk.backupImport()) { toast('Sauvegarde restaurée'); await refreshProfiles(); showWho(); } } catch (e) { toast('Sauvegarde invalide'); } };
   $('#bugBtn').onclick = () => desk.bugReport();
+  $('#backupOpen').onclick = () => desk.openBackups();
 }
 $('#settings').addEventListener('click', async e => {
   const o = e.target.closest('[data-opt]'), l = e.target.closest('[data-local]'), rm = e.target.closest('[data-rmdir]'), od = e.target.closest('[data-opendir]');
@@ -1652,6 +1697,140 @@ function moveFocus(dir) {
   return false;
 }
 function focusFix() { if (document.body.classList.contains('tv') && (!document.activeElement || document.activeElement === document.body)) { const els = scopeEls(); if (els[0]) els[0].focus({ preventScroll: true }); } }
+
+
+// =====================================================================
+// Ambilight, dynamic accent colour
+// =====================================================================
+const ambCtx = $('#amb').getContext('2d', { alpha: false });
+const ambOn = () => !!store.get('amb', false) && !P.cast;
+function applyAmb() { P.el.classList.toggle('ambi', ambOn()); ambDraw(); }
+function ambDraw() { if (!ambOn() || !P.film || P.v.readyState < 2) return; try { ambCtx.drawImage(P.v, 0, 0, 48, 27); } catch (e) {} }
+setInterval(() => { if (!P.v.paused) ambDraw(); }, 250);
+['seeked', 'loadeddata'].forEach(ev => P.v.addEventListener(ev, ambDraw));
+function imgPath(f) {
+  const m = f.ep ? showMeta(f.ep.key) : meta(f);
+  if (m && (m.backdrop || m.backdropHd)) return m.backdrop || m.backdropHd;
+  if (f.poster) return f.poster.split('?v=')[0];
+  return f.thumb || '';
+}
+function tint(el, f) {
+  const id = (el._tint = (el._tint || 0) + 1);
+  el.style.removeProperty('--pink'); el.style.removeProperty('--soft');
+  if (!store.get('dyn', true) || !api || !api.accent || !f) return;
+  const p = imgPath(f); if (!p) return;
+  api.accent(p).then(c => { if (c && el._tint === id) { el.style.setProperty('--pink', c.pink); el.style.setProperty('--soft', c.soft); } }).catch(() => {});
+}
+
+// =====================================================================
+// What to watch tonight, and evening for two
+// =====================================================================
+const MOODS = [['peu', 'Peu importe', []], ['rire', 'Rire', ['Comédie']], ['frissons', 'Frissons', ['Horreur', 'Thriller', 'Mystère']], ['emotion', 'Émotion', ['Drame', 'Romance']], ['action', 'Action', ['Action', 'Guerre', 'Western', 'Crime']], ['evasion', 'Évasion', ['Aventure', 'Science-Fiction', 'Fantastique', 'Animation']], ['famille', 'En famille', ['Familial', 'Animation']]];
+const TIMES = [[0, 'Peu importe'], [60, '1 h'], [90, '1 h 30'], [120, '2 h'], [150, '2 h 30']];
+const PK = { time: 0, mood: 'peu', unseen: true, shown: new Set() };
+function runtimeOf(f) { const m = f.ep ? epMeta(f) : meta(f); return (m && m.runtime) || (f.probe && f.probe.duration ? f.probe.duration / 60 : 0); }
+function pickPool(withShows) {
+  const gs = (MOODS.find(x => x[0] === PK.mood) || MOODS[0])[2], out = [];
+  const okGenre = m => !gs.length || ((m && m.genres) || []).some(g => gs.includes(g));
+  for (const f of movies) {
+    const m = meta(f), rt = runtimeOf(f);
+    if (PK.unseen && D.watched[f.path]) continue;
+    if (PK.time && (!rt || rt > PK.time)) continue;
+    if (!okGenre(m)) continue;
+    out.push({ x: f, score: ((m && m.vote) || 5) / 10 + (progress[f.id] ? 0.5 : 0), why: [m && m.genres && m.genres[0], rt ? fmtRun(rt) : ''].filter(Boolean).join(' · ') });
+  }
+  if (withShows) for (const sh of shows) {
+    const next = showResume(sh), rt = runtimeOf(next) || 45, m = showMeta(sh.key);
+    if (PK.unseen && D.watched[next.path]) continue;
+    if (PK.time && rt > PK.time) continue;
+    if (!okGenre(m)) continue;
+    out.push({ x: sh, score: ((m && m.vote) || 5) / 10 + (progress[next.id] ? 0.5 : 0), why: 'Épisode suivant : ' + epCode(next) + ' · ' + fmtRun(rt) });
+  }
+  return out;
+}
+function weightedPick(pool, n) {
+  const res = [], left = pool.slice();
+  while (res.length < n && left.length) {
+    const w = left.map(c => Math.max(0.05, c.score + Math.random() * 0.9));
+    const sum = w.reduce((a, b) => a + b, 0); let r = Math.random() * sum, i = 0;
+    while (i < left.length - 1 && (r -= w[i]) > 0) i++;
+    res.push(left.splice(i, 1)[0]);
+  }
+  return res;
+}
+function paintPick() {
+  const seg = (id, items, curv, attr) => { $(id).innerHTML = items.map(([v, t]) => '<button data-' + attr + '="' + esc(v) + '" aria-pressed="' + (String(curv) === String(v)) + '">' + esc(t) + '</button>').join(''); };
+  seg('#pkTime', TIMES, PK.time, 'pktime'); seg('#pkMood', MOODS.map(x => [x[0], x[1]]), PK.mood, 'pkmood');
+  $('#pkUnseen').setAttribute('aria-checked', String(PK.unseen));
+}
+function pickRoll() {
+  let pool = pickPool(true).filter(c => !PK.shown.has(c.x.id || 's:' + c.x.key));
+  if (pool.length < 3) { PK.shown.clear(); pool = pickPool(true); }
+  const picks = weightedPick(pool, 3);
+  for (const c of picks) PK.shown.add(c.x.id || 's:' + c.x.key);
+  $('#pkRes').innerHTML = picks.length ? '<div class="pkgrid">' + picks.map(c => '<div class="pkone">' + (c.x.eps ? showCard(c.x) : card(c.x)) + '<p class="pkwhy">' + esc(c.why) + '</p></div>').join('') + '</div>' : '<p class="empty">Rien ne correspond. Essaie avec plus de temps ou une autre envie.</p>';
+  $('#pkGo').textContent = picks.length ? 'Autres idées' : 'Me proposer 3 idées';
+}
+function openPick() { closeAll(); paintPick(); $('#pkRes').innerHTML = ''; $('#pkGo').textContent = 'Me proposer 3 idées'; PK.shown.clear(); $('#pick').classList.add('on'); focusFix(); }
+$('#pickBtn').onclick = openPick;
+$('#pick').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.pktime != null) { PK.time = Number(b.dataset.pktime); PK.shown.clear(); paintPick(); }
+  else if (b.dataset.pkmood) { PK.mood = b.dataset.pkmood; PK.shown.clear(); paintPick(); }
+  else if (b.id === 'pkUnseen') { PK.unseen = !PK.unseen; PK.shown.clear(); paintPick(); }
+  else if (b.id === 'pkGo') pickRoll();
+  else if (b.id === 'duoOpen') openDuo();
+  else if (b.dataset.id || b.dataset.show) $('#pick').classList.remove('on');
+});
+
+const DU = { deck: [], i: 0, turn: 0, names: ['', 'Invité'], likes: [new Set(), new Set()], step: 'setup' };
+function openDuo() {
+  closeAll(); DU.step = 'setup'; DU.names = [(me && me.name) || 'Moi', DU.names[1] || 'Invité'];
+  $('#duo').classList.add('on'); duoRender(); focusFix();
+}
+function duoStart() {
+  DU.names = [($('#duoN0').value.trim() || 'Moi').slice(0, 20), ($('#duoN1').value.trim() || 'Invité').slice(0, 20)];
+  const pool = pickPool(false);
+  if (pool.length < 2) { $('#duoErr').textContent = 'Il faut au moins 2 films pour ces critères. Élargis le temps ou l’envie dans « Que regarder ce soir ».'; return; }
+  DU.deck = weightedPick(pool, 12).map(c => c.x); DU.i = 0; DU.turn = 0; DU.likes = [new Set(), new Set()]; DU.step = 'swipe'; duoRender();
+}
+function duoVote(yes) {
+  const f = DU.deck[DU.i]; if (!f) return;
+  if (yes) DU.likes[DU.turn].add(f.id);
+  DU.i++;
+  if (DU.i >= DU.deck.length) { if (DU.turn === 0) { DU.turn = 1; DU.i = 0; DU.step = 'pass'; } else DU.step = 'result'; }
+  duoRender();
+}
+function duoRender() {
+  const box = $('#duoBody'), N = DU.names;
+  if (DU.step === 'setup') {
+    box.innerHTML = '<p class="psub">Chacun son tour, vous swipez la même sélection de films (12 au maximum). À la fin, Blush garde ceux que vous avez aimés tous les deux. Les critères (temps, envie) se règlent dans « Que regarder ce soir ».</p>' +
+      '<label for="duoN0">Premier prénom</label><input class="field" id="duoN0" maxlength="20" value="' + esc(N[0]) + '"><label for="duoN1">Deuxième prénom</label><input class="field" id="duoN1" maxlength="20" value="' + esc(N[1]) + '"><p class="err" id="duoErr"></p><div class="acts"><button class="btn pri" id="duoStart">Commencer</button></div>';
+  } else if (DU.step === 'swipe') {
+    const f = DU.deck[DU.i], m = meta(f) || {};
+    box.innerHTML = '<p class="duoturn"><b>' + esc(N[DU.turn]) + '</b>, à toi · ' + (DU.i + 1) + ' sur ' + DU.deck.length + '</p><div class="duocard">' + art(f, '', heroImg(f)) + '<div class="in"><h4>' + esc(T(f)) + '</h4><p class="sm">' + esc([Y(f), runtimeOf(f) ? fmtRun(runtimeOf(f)) : '', (m.genres || []).slice(0, 2).join(', ')].filter(Boolean).join(' · ')) + '</p>' + (m.overview ? '<p class="over">' + esc(m.overview.length > 230 ? m.overview.slice(0, 227) + '…' : m.overview) + '</p>' : '') + '</div></div><div class="acts duoacts"><button class="btn sec" id="duoNo">Pas ce soir</button><button class="btn pri" id="duoYes">Pourquoi pas</button></div><p class="psub" style="text-align:center">Flèches : ← non, → oui</p>';
+  } else if (DU.step === 'pass') {
+    box.innerHTML = '<p class="duoturn" style="text-align:center;font-size:20px">Passe l’appareil à <b>' + esc(N[1]) + '</b></p><div class="acts duoacts"><button class="btn pri" id="duoGo2">C’est moi</button></div>';
+  } else {
+    const both = DU.deck.filter(f => DU.likes[0].has(f.id) && DU.likes[1].has(f.id));
+    const any = DU.deck.filter(f => DU.likes[0].has(f.id) || DU.likes[1].has(f.id));
+    box.innerHTML = both.length
+      ? '<p class="duoturn"><b>' + both.length + '</b> film' + (both.length > 1 ? 's' : '') + ' que vous avez aimé' + (both.length > 1 ? 's' : '') + ' tous les deux</p>' + grid(both) + '<div class="acts duoacts">' + (both.length > 1 ? '<button class="btn pri" id="duoRand">Départager au hasard</button>' : '') + '<button class="btn sec" id="duoAgain">Rejouer</button></div><div id="duoWin"></div>'
+      : '<p class="duoturn">Aucun film en commun cette fois.</p>' + (any.length ? '<p class="psub">Ceux qu’au moins un de vous a aimés :</p>' + grid(any) : '') + '<div class="acts duoacts"><button class="btn pri" id="duoAgain">Rejouer</button></div>';
+  }
+}
+$('#duo').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'duoStart') duoStart();
+  else if (b.id === 'duoYes') duoVote(true);
+  else if (b.id === 'duoNo') duoVote(false);
+  else if (b.id === 'duoGo2') { DU.step = 'swipe'; duoRender(); }
+  else if (b.id === 'duoAgain') { DU.step = 'setup'; duoRender(); }
+  else if (b.id === 'duoRand') {
+    const both = DU.deck.filter(f => DU.likes[0].has(f.id) && DU.likes[1].has(f.id)), f = both[Math.floor(Math.random() * both.length)];
+    $('#duoWin').innerHTML = '<p class="duoturn" style="text-align:center;margin-top:16px">Ce soir, ce sera :</p><div class="pkone" style="max-width:240px;margin:0 auto">' + card(f) + '</div>';
+  } else if (b.dataset.id || b.dataset.show) $('#duo').classList.remove('on');
+});
 
 // =====================================================================
 // Global events
@@ -1760,6 +1939,7 @@ document.addEventListener('keydown', e => {
     else if ((k === 'Escape' || k === 'Backspace' || k === 'GoBack') && !document.fullscreenElement) { if ($$('.pmenu').some(m => !m.hidden)) $$('.pmenu').forEach(m => { m.hidden = true; }); else closePlayer(); }
     return;
   }
+  if ($('#duo').classList.contains('on') && DU.step === 'swipe' && !typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); duoVote(e.key === 'ArrowRight'); return; }
   if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && document.body.classList.contains('tv')) { if (moveFocus(e.key)) e.preventDefault(); return; }
   if (e.key === 'Escape' || e.key === 'GoBack' || (e.key === 'Backspace' && document.body.classList.contains('tv'))) { if ($$('.ov').some(o => o.classList.contains('on'))) closeAll(); else if (!$('#remote').hidden) $('#remote').hidden = true; else if (view !== 'home') setView('home'); }

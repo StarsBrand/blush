@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('blush', {
   osSearch: (p, l) => call('osSearch', p, l),
   osDownload: (p, id, l) => call('osDownload', p, id, l),
   sprite: p => call('sprite', p),
+  accent: p => call('accent', p),
+  openBackups: () => ipcRenderer.invoke('open-backups'),
   releaseNotes: () => call('releaseNotes'),
   notesSeen: () => call('notesSeen'),
   hubSend: (t, d) => ipcRenderer.invoke('hub-send', t, d),

@@ -442,3 +442,32 @@ body.tv .btn{height:52px;font-size:18px;padding:0 26px}
 /* Windows: a drag region (title bar strip) swallows clicks on anything stacked above it, so every overlay is explicitly no-drag */
 .ov,.ov *,.remote,.toast,.banner,.player,.who-in,.who-in *{-webkit-app-region:no-drag}
 .ptop{-webkit-app-region:drag}.ptop>*,.ptop *{-webkit-app-region:no-drag}
+
+/* ambilight */
+.amb{position:absolute;left:-8%;top:-8%;width:116%;height:116%;filter:blur(64px) saturate(1.6);opacity:0;transition:opacity .8s;pointer-events:none}
+.player.ambi .amb{opacity:.75}
+.player.ambi #vid{inset:5%;width:90%;height:90%;border-radius:12px;box-shadow:0 0 40px #0008}
+.player.casting .amb{display:none}
+/* subtitle font and position */
+.subs span{font-family:var(--sf,Inter,sans-serif)!important}
+.subs.sp-up{bottom:20%}.player:not(.idle) .subs.sp-up{bottom:27%}
+.subs.sp-top{bottom:auto;top:9%}.player:not(.idle) .subs.sp-top{bottom:auto;top:14%}
+/* A-B loop on the seek bar */
+.seek .marks b.ab{position:absolute;top:50%;height:8px;margin-top:-4px;background:var(--soft);opacity:.6;border-radius:2px;min-width:3px}
+/* what to watch, evening for two */
+#pick .set,#duo .set{min-height:0}
+.pkres{margin-top:16px}
+.pkgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.pkgrid .card{width:100%}
+.pkwhy{font-size:13px;color:var(--soft);margin:4px 0 8px}
+.pkone{display:flex;flex-direction:column;gap:6px}
+.duocard{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:#0e0a0d}
+.duocard .art{aspect-ratio:16/9;width:100%}
+.duocard .in{padding:14px 18px}
+.duocard h4{margin:0 0 4px;font:600 22px Sora,sans-serif}
+.duocard .over{margin:8px 0 0;color:#cdbfc6;font-size:15px;line-height:1.5}
+.duoturn{margin:0 0 10px}
+.duoacts{justify-content:center;margin-top:16px}
+.duoacts .btn{min-width:170px;justify-content:center}
+.endat{margin:10px 0 0;font-size:14px;color:var(--soft)}
+@media(max-width:700px){.pkgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}

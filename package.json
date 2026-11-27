@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {

@@ -768,10 +768,12 @@ async function load(t) {
   } else {
     P.mode = 'stream';
     const encode = P.enc || !!P.q;
-    const k = encode ? t : await api.keyframe(f.path, t).catch(() => Math.max(0, t - 5));
+    // ss = requested time (ffmpeg lands on its own keyframe), offset = where ffmpeg really lands (measured with the same ss)
+    const ss = t <= 0.5 ? 0 : t;
+    const k = encode ? t : await api.keyframe(f.path, ss).catch(() => ss);
     if (id !== P.loadId) return;
     P.offset = k;
-    P.v.src = URLS.stream(f.path, { t: k, a: P.audio, enc: encode, vc: pr.vcodec === 'hevc' ? 'hevc' : '', q: P.q });
+    P.v.src = URLS.stream(f.path, { t: encode ? t : ss, a: P.audio, enc: encode, vc: pr.vcodec === 'hevc' ? 'hevc' : '', q: P.q });
     P.v.playbackRate = store.get('speed', 1);
     P.v.play().catch(() => {});
   }
@@ -1164,13 +1166,14 @@ async function castLoadAt(t) {
   const first = pr.audios[0] ? pr.audios[0].i : 0;
   const direct = pr.direct && ['mp4', 'm4v', 'webm'].includes(ext) && P.audio === first && pr.vcodec !== 'hevc';
   const encode = !pr.vcopy || pr.vcodec === 'hevc' || c.device.type === 'dlna';
-  const k = direct || encode ? t : await api.keyframe(f.path, t).catch(() => Math.max(0, t - 5));
+  const ss = t <= 0.5 ? 0 : t;
+  const k = direct || encode ? t : await api.keyframe(f.path, ss).catch(() => ss);
   if (id !== P.loadId || P.cast !== c) return;
   c.direct = direct; c.offset = direct ? 0 : k; c.time = direct ? t : 0;
   const so = P.subKey !== 'off' ? subOptions().find(x => x.key === P.subKey) : null;
   const m = f.ep ? showMeta(f.ep.key) : meta(f);
   try {
-    await desk.cast('load', { device: c.device, path: f.path, t: direct ? t : k, a: P.audio, enc: encode, direct, title: f.ep ? T(f) + ' ' + epCode(f) : T(f), image: m && (m.backdropHd || m.backdrop) || f.thumb || '', sub: so ? so.spec : null, subName: so ? so.label : '', subLang: so ? (so.lang || 'fr').slice(0, 2) : '' });
+    await desk.cast('load', { device: c.device, path: f.path, t: direct || encode ? t : ss, a: P.audio, enc: encode, direct, title: f.ep ? T(f) + ' ' + epCode(f) : T(f), image: m && (m.backdropHd || m.backdrop) || f.thumb || '', sub: so ? so.spec : null, subName: so ? so.label : '', subLang: so ? (so.lang || 'fr').slice(0, 2) : '' });
   } catch (e) {
     if (P.cast !== c) return;
     toast('Diffusion impossible sur ' + c.device.name + '. Lecture reprise ici.');

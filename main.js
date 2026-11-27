@@ -115,17 +115,20 @@ async function probe(file) {
   saveJson('probes.json', probes);
   return info;
 }
+// Where will `ffmpeg -ss t -i file -c:v copy` really start? (it lands on a keyframe that depends on the container index,
+// not always the nearest one before t). We ask ffmpeg itself with the exact same -ss so the player clock matches the stream.
 async function keyframeBefore(file, t) {
   if (t <= 0.5) return 0;
   try {
-    const out = await run(FFPROBE, ['-v', 'error', '-select_streams', 'v:0', '-skip_frame', 'nokey', '-show_entries', 'frame=pts_time,best_effort_timestamp_time', '-of', 'csv=p=0', '-read_intervals', Math.max(0, t - 20) + '%' + (t + 0.05), file], { timeout: 20000 });
-    let best = 0;
-    for (const line of out.split(/\r?\n/)) {
-      const n = parseFloat(line.split(',').find(x => x && x !== 'N/A'));
-      if (isFinite(n) && n <= t + 0.01 && n > best) best = n;
+    const out = await run(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-ss', t.toFixed(3), '-i', file, '-map', '0:v:0', '-c:v', 'copy', '-an', '-frames:v', '1', '-copyts', '-f', 'framecrc', '-'], { timeout: 20000 });
+    const tb = /#tb 0:\s*(\d+)\/(\d+)/.exec(out);
+    const line = out.split(/\r?\n/).find(l => /^0,\s*-?\d+,\s*-?\d+,/.test(l));
+    if (tb && line) {
+      const v = parseInt(line.split(',')[2], 10) * parseInt(tb[1], 10) / parseInt(tb[2], 10);
+      if (isFinite(v) && v >= 0 && v <= t + 1) return v;
     }
-    return best || Math.max(0, t - 5);
-  } catch (e) { return Math.max(0, t - 5); }
+  } catch (e) {}
+  return t;
 }
 
 // ---------- media serving (shared by the app protocol and the LAN server) ----------
@@ -161,7 +164,7 @@ function serveStream(file, q) {
   args.push('-i', file, '-map', '0:v:0', '-map', `0:a:${a}?`);
   if (enc) {
     if (qh) args.push('-vf', `scale=-2:'min(${qh},ih)'`, '-maxrate', qh >= 720 ? '3M' : '1.5M', '-bufsize', qh >= 720 ? '6M' : '3M');
-    args.push(...encoderArgs(), '-pix_fmt', 'yuv420p', '-g', '48');
+    args.push(...encoderArgs(), '-bf', '0', '-pix_fmt', 'yuv420p', '-g', '48');
   } else { args.push('-c:v', 'copy'); if (hevc) args.push('-tag:v', 'hvc1'); }
   args.push('-c:a', 'aac', '-b:a', qh && qh < 720 ? '128k' : '192k', '-ac', '2', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1',
     '-avoid_negative_ts', 'make_zero', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '2000000', 'pipe:1');

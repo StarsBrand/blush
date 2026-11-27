@@ -168,7 +168,8 @@ main{padding:8px 0 56px}
 .lan .qr svg{width:120px;height:120px}
 .lan .url{font:600 16px Sora,sans-serif;color:var(--soft);user-select:text;margin:6px 0}
 .lan p{margin:0 0 6px}
-.who{position:fixed;inset:0;z-index:70;background:radial-gradient(circle at 50% 0%,#3b0d2a 0%,#0e0a0d 60%);display:grid;place-items:center;padding:24px;-webkit-app-region:drag}
+.who{position:fixed;inset:0;z-index:70;background:radial-gradient(circle at 50% 0%,#3b0d2a 0%,#0e0a0d 60%);display:grid;place-items:center;padding:24px;-webkit-app-region:no-drag}
+.who::before{content:'';position:absolute;top:0;left:0;right:150px;height:36px;-webkit-app-region:drag}
 .who[hidden]{display:none}
 .who-in{text-align:center;-webkit-app-region:no-drag}
 .who h2{font:600 clamp(30px,4vw,44px)/1.1 Sora,sans-serif;letter-spacing:-.03em;margin:0 0 34px}
@@ -437,3 +438,7 @@ body.tv .btn{height:52px;font-size:18px;padding:0 26px}
 #whoGrid:has(.wgroup h3) .who-grid .avatar{width:96px;height:96px;border-radius:18px;font-size:40px}
 #whoGrid:has(.wgroup h3) .who-grid{gap:20px}
 .who h2{margin-bottom:26px}
+
+/* Windows: a drag region (title bar strip) swallows clicks on anything stacked above it, so every overlay is explicitly no-drag */
+.ov,.ov *,.remote,.toast,.banner,.player,.who-in,.who-in *{-webkit-app-region:no-drag}
+.ptop{-webkit-app-region:drag}.ptop>*,.ptop *{-webkit-app-region:no-drag}

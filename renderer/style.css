@@ -390,3 +390,24 @@ body.tv .btn{height:52px;font-size:18px;padding:0 26px}
 #profEdit,#lock{z-index:80}
 #pOpts #partyBtn{background:#ffffff1a;text-align:center;padding:0 18px;height:42px;border-radius:21px;font-weight:600}
 #pOpts #partyBtn:hover{background:#ffffff2b}
+
+/* community reviews */
+.rs{position:absolute;bottom:10px;right:8px;background:#0e0a0dd9;color:var(--soft);font-size:12px;font-weight:700;padding:2px 7px;border-radius:6px}
+.card .prog~.rs,.card .rs:has(~.prog){bottom:12px}
+.rtop{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+.rtop h4{margin:0!important;flex:1}
+.ravg{display:flex;align-items:center;gap:8px}
+.ravg b{font:700 26px Sora,sans-serif;color:var(--ink)}
+.ravg small,.rev small{color:var(--mute);font-size:13px}
+.sv{letter-spacing:1px;font-size:15px}
+.sv i{font-style:normal;color:#4a3340}.sv i.on{color:var(--pink)}
+.myrev,.rev{display:grid;grid-template-columns:36px minmax(0,1fr);gap:12px}
+.myrev{padding-bottom:14px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.myrev .acts{margin-top:8px}
+.rlbl{margin:0;color:var(--mute);font-size:13px}
+.myrev .avatar,.rev .avatar{width:36px;height:36px;font-size:15px}
+.revlist{display:grid;gap:14px}
+.rev p{margin:0}
+.rtx{margin-top:4px!important;color:#eadde4;white-space:pre-wrap;overflow-wrap:anywhere}
+.myrev .lk,.myrev .kd,.rev .lk,.rev .kd{display:none}
+.acts.tools{margin-top:18px}

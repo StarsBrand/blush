@@ -606,6 +606,20 @@ const API = {
     saveJson('state.json', state);
     return true;
   },
+  async reviews(key) {
+    const out = [];
+    for (const p of state.profiles) {
+      const d = state.data[p.id] || {};
+      const r = (d.ratings || {})[key], t = (d.reviews || {})[key];
+      if (r || t) out.push({ pid: p.id, name: p.name, color: p.color || 0, avatar: p.avatar || '', rating: r || 0, text: t || '', at: (d.reviewAt || {})[key] || 0 });
+    }
+    return out.sort((x, y) => y.at - x.at);
+  },
+  async ratingStats() {
+    const acc = {};
+    for (const p of state.profiles) for (const [k, v] of Object.entries((state.data[p.id] || {}).ratings || {})) { if (!v) continue; const a = acc[k] || (acc[k] = { sum: 0, n: 0 }); a.sum += v; a.n++; }
+    return Object.fromEntries(Object.entries(acc).map(([k, a]) => [k, { avg: Math.round(a.sum / a.n * 10) / 10, n: a.n }]));
+  },
   async nowPlaying() {
     if (nowCache && Date.now() - nowCache.at < 6 * 3600e3) return nowCache.list;
     const map = r => ({ id: r.id, title: r.title, date: r.release_date || '', overview: r.overview || '', vote: r.vote_average || 0, poster: r.poster_path ? 'https://image.tmdb.org/t/p/w342' + r.poster_path : '' });
@@ -1053,7 +1067,7 @@ function lanHandler(req, res) {
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
       const args = q.get('args') ? JSON.parse(q.get('args')) : [];
-      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'hubSend'];
+      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'hubSend', 'reviews', 'ratingStats'];
       if (!open.includes(name)) return sendJson(res, 403, { error: 'forbidden' });
       if (name === 'stopStreams') return sendJson(res, 200, true);
       try { sendJson(res, 200, await API[name](...args)); } catch (e) { sendJson(res, 500, { error: e.message }); }

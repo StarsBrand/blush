@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('blush', {
   profileDelete: (id, tok) => call('profileDelete', id, tok),
   statePatch: (id, tok, k, v) => call('statePatch', id, tok, k, v),
   nowPlaying: () => call('nowPlaying'),
+  reviews: k => call('reviews', k),
+  ratingStats: () => call('ratingStats'),
   tmdbShowSearch: q => call('tmdbShowSearch', q),
   tmdbShowSet: (k, id) => call('tmdbShowSet', k, id),
   backupExport: () => ipcRenderer.invoke('backup-export'),

@@ -19,7 +19,7 @@ const api = desk || (isWeb ? {
   keyframe: (p, t) => call('keyframe', p, t), subs: (p, s) => call('subs', p, s), stopStreams: async () => true, on() {},
   stateGet: () => call('stateGet'), unlockProfile: (id, pw) => call('unlockProfile', id, pw), profileData: (id, t) => call('profileData', id, t),
   profileSave: (p, t, pw) => call('profileSave', p, t, pw), profileDelete: (id, t) => call('profileDelete', id, t),
-  statePatch: (id, t, k, v) => call('statePatch', id, t, k, v), nowPlaying: () => call('nowPlaying'), sprite: p => call('sprite', p),
+  statePatch: (id, t, k, v) => call('statePatch', id, t, k, v), nowPlaying: () => call('nowPlaying'), reviews: k => call('reviews', k), ratingStats: () => call('ratingStats'), sprite: p => call('sprite', p),
   hubSend: (t, d) => call('hubSend', t, d, CID)
 } : null);
 const URLS = {
@@ -98,7 +98,7 @@ let films = [], metas = {}, showMetas = {}, dirs = [], sig = null, query = '', c
 let view = 'home', person = '', viewArg = '';
 let profiles = [], me = null, token = '';
 const D = {}; // current profile data
-const DEF = { progress: {}, seen: {}, watched: {}, prefs: {}, list: {}, cols: [], ratings: {}, reviews: {}, stats: { time: 0, genres: {}, plays: {}, days: {} }, filmPrefs: {} };
+const DEF = { progress: {}, seen: {}, watched: {}, prefs: {}, list: {}, cols: [], ratings: {}, reviews: {}, reviewAt: {}, stats: { time: 0, genres: {}, plays: {}, days: {} }, filmPrefs: {} };
 const tokens = store.get('tokens', {});
 const saveTimers = {};
 function saveP(k) {
@@ -194,7 +194,8 @@ function art(f, extra, src, cls) {
 function card(f) {
   const p = pct(f), m = meta(f), pr = progress[f.id];
   const bd = badges(f).filter(b => b === '4K' || b === 'HDR')[0];
-  const extra = '<span class="hover-play">' + ICON.play + '</span>' + (bd ? '<span class="qb">' + bd + '</span>' : '') + (D.watched[f.path] ? '<span class="seen">Vu</span>' : '') + (p > 0 ? '<span class="prog"><i style="width:' + p.toFixed(1) + '%"></i></span>' : '');
+  const rs = RS[keyOf(f.rep || f)];
+  const extra = '<span class="hover-play">' + ICON.play + '</span>' + (bd ? '<span class="qb">' + bd + '</span>' : '') + (rs && !f.ep ? '<span class="rs">★ ' + String(rs.avg).replace('.', ',') + '</span>' : '') + (D.watched[f.path] ? '<span class="seen">Vu</span>' : '') + (p > 0 ? '<span class="prog"><i style="width:' + p.toFixed(1) + '%"></i></span>' : '');
   if (f.ep) {
     return '<button class="card" data-play="' + esc(f.id) + '" data-hover="' + esc(f.id) + '">' + art(f, extra) +
       '<p class="nm">' + esc(T(f)) + '</p><p class="sm">' + esc(epCode(f) + ' · ' + epTitle(f)) + (pr ? ' · reste ' + fmtRun((pr.d - pr.t) / 60) : '') + '</p></button>';
@@ -204,11 +205,11 @@ function card(f) {
     '<p class="nm">' + esc(T(f)) + '</p><p class="sm">' + sub.map(esc).join(' · ') + '</p></button>';
 }
 function showCard(s) {
-  const m = showMeta(s.key);
+  const m = showMeta(s.key), rs = RS['s:' + s.key];
   const img = m && m.backdrop ? URLS.file(m.backdrop) : cardImg(s.eps[0]);
   const seasons = new Set(s.eps.map(e => e.ep.s)).size;
   const fake = { ep: s.eps[0].ep, path: s.eps[0].path, extSubs: [], probe: null };
-  return '<button class="card" data-show="' + esc(s.key) + '">' + art(fake, '<span class="hover-play">' + ICON.info + '</span>', img) +
+  return '<button class="card" data-show="' + esc(s.key) + '">' + art(fake, '<span class="hover-play">' + ICON.info + '</span>' + (rs ? '<span class="rs">★ ' + String(rs.avg).replace('.', ',') + '</span>' : ''), img) +
     '<p class="nm">' + esc(showTitle(s)) + '</p><p class="sm">' + esc(seasons + (seasons > 1 ? ' saisons' : ' saison') + ' · ' + s.eps.length + ' épisode' + (s.eps.length > 1 ? 's' : '')) + '</p></button>';
 }
 function anyCard(x) { return x.eps ? showCard(x) : card(x); }
@@ -474,6 +475,33 @@ function scheduleRender() { clearTimeout(renderT); renderT = setTimeout(() => { 
 // Detail sheets
 // =====================================================================
 function stars(k) { const r = D.ratings[k] || 0; return '<div class="stars" role="radiogroup" aria-label="Ma note">' + [1, 2, 3, 4, 5].map(i => '<button data-rate="' + i + '" data-k="' + esc(k) + '" aria-label="' + i + ' étoile' + (i > 1 ? 's' : '') + '" aria-pressed="' + (i <= r) + '">★</button>').join('') + '</div>'; }
+function reviewBlock(k, what) {
+  setTimeout(() => loadReviews(k), 0);
+  return '<div class="mine" data-rblock="' + esc(k) + '"><div class="rtop"><h4>Les avis</h4><div class="ravg" id="ravg"></div></div>' +
+    '<div class="myrev">' + avatarHtml(me, 'sm') + '<div><p class="rlbl">Ma note</p>' + stars(k) + '<textarea class="field" id="revTx" data-review="' + esc(k) + '" rows="2" maxlength="2000" placeholder="Ton avis sur ' + what + '…">' + esc(D.reviews[k] || '') + '</textarea><div class="acts"><button class="btn pri sm" data-pubrev="' + esc(k) + '">Publier mon avis</button>' + (D.reviews[k] || D.ratings[k] ? '<button class="btn sec sm" data-delrev="' + esc(k) + '">Supprimer</button>' : '') + '</div></div></div>' +
+    '<div class="revlist" id="revList"><p class="psub">Chargement des avis…</p></div></div>';
+}
+async function loadReviews(k) {
+  const box = $('#revList'); if (!box || !api.reviews) return;
+  let list = [];
+  try { list = await api.reviews(k); } catch (e) { box.innerHTML = ''; return; }
+  if (!$('#revList')) return;
+  const rated = list.filter(r => r.rating);
+  const avg = rated.length ? rated.reduce((s, r) => s + r.rating, 0) / rated.length : 0;
+  $('#ravg').innerHTML = rated.length ? '<b>' + avg.toFixed(1).replace('.', ',') + '</b><span class="sv">' + [1, 2, 3, 4, 5].map(i => '<i class="' + (i <= Math.round(avg) ? 'on' : '') + '">★</i>').join('') + '</span><small>' + rated.length + ' note' + (rated.length > 1 ? 's' : '') + '</small>' : '<small>Pas encore noté</small>';
+  const others = list.filter(r => !me || r.pid !== me.id);
+  $('#revList').innerHTML = others.length ? others.map(r => '<div class="rev">' + avatarHtml({ name: r.name, color: r.color, avatar: r.avatar }, 'sm') + '<div><p><b>' + esc(r.name) + '</b>' + (r.rating ? ' <span class="sv">' + [1, 2, 3, 4, 5].map(i => '<i class="' + (i <= r.rating ? 'on' : '') + '">★</i>').join('') + '</span>' : '') + (r.at ? ' <small>' + esc(new Date(r.at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })) + '</small>' : '') + '</p>' + (r.text ? '<p class="rtx">' + esc(r.text) + '</p>' : '') + '</div></div>').join('') : '<p class="psub">Personne d’autre n’a encore donné son avis.</p>';
+}
+let RS = {};
+async function loadRatingStats() { if (!api || !api.ratingStats) return; try { const n = await api.ratingStats(); if (JSON.stringify(n) !== JSON.stringify(RS)) { RS = n; scheduleRender(); } } catch (e) {} }
+function saveReview(k, silent) {
+  const tx = $('#revTx');
+  if (tx) { if (tx.value.trim()) D.reviews[k] = tx.value.trim().slice(0, 2000); else delete D.reviews[k]; }
+  D.reviewAt[k] = Date.now();
+  saveP('reviews'); saveP('ratings'); saveP('reviewAt');
+  if (!silent) toast('Avis publié');
+  setTimeout(() => { loadReviews(k); loadRatingStats(); }, 600);
+}
 function people(list) { return list.map(n => '<button class="plink" data-person="' + esc(n) + '">' + esc(n) + '</button>').join(', '); }
 function colPicker(k) {
   return '<details class="colpick"><summary class="btn sec">Collections</summary><div class="colmenu">' +
@@ -505,7 +533,7 @@ function openDetail(f) {
     (!(pr && pr.audios.length > 1) && langs ? '<p class="cred">Audio : <b>' + esc(langs) + '</b></p>' : '') +
     (f.extSubs.length || (pr && pr.subs.some(s => s.text)) ? '<p class="cred">Sous-titres disponibles, à choisir pendant la lecture</p>' : '') +
     '<p class="cred">Ajouté le ' + esc(fmtDate(f.added)) + (p ? ' · arrêté à ' + fmtTime(p.t) : '') + '</p>' +
-    '<div class="mine"><h4>Mon avis</h4>' + stars(k) + '<textarea class="field" data-review="' + esc(k) + '" rows="2" placeholder="Une note perso sur ce film…">' + esc(D.reviews[k] || '') + '</textarea></div>' +
+    reviewBlock(k, 'ce film') +
     (saga.length >= 2 ? '<div class="saga"><h4>' + esc(m.collection.name) + '</h4><div class="track">' + saga.map(card).join('') + '</div></div>' : '') +
     '<div class="acts tools">' + (desk ? '<button class="btn sec" data-act="external">Mon lecteur</button><button class="btn sec" data-act="reveal">Afficher dans le dossier</button><button class="btn sec" data-act="poster">Changer l’image</button><button class="btn sec" data-act="fix">Corriger le film</button>' : '<a class="btn sec" href="' + esc(URLS.file(f.path, 0, 1)) + '" download>' + ICON.dl + 'Télécharger sur cet appareil</a>') + '</div>' +
     '<p class="path desk-only">' + esc(f.path) + '</p></div>';
@@ -529,7 +557,7 @@ function openShow(key, season) {
     (desk ? '<button class="btn sec" data-fixshow="' + esc(key) + '">Corriger la série</button>' : '') + '</div>' +
     (m && m.overview ? '<p class="over">' + esc(m.overview) + '</p>' : '') +
     (m && m.cast.length ? '<p class="cred">Avec : <b>' + people(m.cast) + '</b></p>' : '') +
-    '<div class="mine"><h4>Mon avis</h4>' + stars(k) + '<textarea class="field" data-review="' + esc(k) + '" rows="2" placeholder="Une note perso sur cette série…">' + esc(D.reviews[k] || '') + '</textarea></div>' +
+    reviewBlock(k, 'cette série') +
     '<div class="seasons">' + seasons.map(n => '<button data-season="' + n + '" data-skey="' + esc(key) + '" aria-pressed="' + (n === cs) + '">Saison ' + n + '</button>').join('') + '</div>' +
     '<div class="eps">' + s.eps.filter(e => e.ep.s === cs).map(e => {
       const em = epMeta(e), pp = pct(e);
@@ -595,6 +623,7 @@ async function scan() {
     Object.assign(metas, r.metas || {});
     Object.assign(showMetas, r.shows || {});
     const nsig = r.films.map(f => f.path + f.poster + f.thumb + !!f.probe).sort().join('|');
+    loadRatingStats();
     if (nsig === sig) return;
     const before = new Set(films.map(f => f.path));
     const firstScan = sig === null;
@@ -1577,7 +1606,11 @@ document.addEventListener('click', async e => {
     saveP('list'); ml.innerHTML = D.list[k] ? ICON.check : ICON.plus; scheduleRender(); return;
   }
   const rt = e.target.closest('[data-rate]');
-  if (rt) { const k = rt.dataset.k, v = Number(rt.dataset.rate); if (D.ratings[k] === v) delete D.ratings[k]; else D.ratings[k] = v; saveP('ratings'); rt.parentNode.outerHTML = stars(k); return; }
+  if (rt) { const k = rt.dataset.k, v = Number(rt.dataset.rate); if (D.ratings[k] === v) delete D.ratings[k]; else D.ratings[k] = v; rt.parentNode.outerHTML = stars(k); saveReview(k, true); toast(D.ratings[k] ? 'Note : ' + v + ' / 5' : 'Note retirée'); return; }
+  const pr2 = e.target.closest('[data-pubrev]');
+  if (pr2) { saveReview(pr2.dataset.pubrev); return; }
+  const dr = e.target.closest('[data-delrev]');
+  if (dr) { const k = dr.dataset.delrev; delete D.ratings[k]; delete D.reviews[k]; delete D.reviewAt[k]; saveP('ratings'); saveP('reviews'); saveP('reviewAt'); const b = dr.closest('[data-rblock]'); if (b) b.outerHTML = reviewBlock(k, k.startsWith('s:') ? 'cette série' : 'ce film'); toast('Avis supprimé'); setTimeout(loadRatingStats, 600); return; }
   const tc = e.target.closest('[data-togcol]');
   if (tc) { const c = D.cols.find(x => x.id === tc.dataset.togcol), k = tc.dataset.k; if (c) { c.items = c.items.includes(k) ? c.items.filter(x => x !== k) : c.items.concat(k); saveP('cols'); tc.setAttribute('aria-pressed', String(c.items.includes(k))); tc.innerHTML = (c.items.includes(k) ? ICON.check : '') + esc(c.name); scheduleRender(); } return; }
   const ac = e.target.closest('[data-addcol]');
@@ -1640,7 +1673,7 @@ document.addEventListener('click', async e => {
     saveP('watched'); const f = current; render(); openDetail(f);
   }
 });
-document.addEventListener('focusout', e => { const r = e.target.closest && e.target.closest('[data-review]'); if (r) { const k = r.dataset.review; if (r.value.trim()) D.reviews[k] = r.value.trim().slice(0, 2000); else delete D.reviews[k]; saveP('reviews'); } });
+
 document.addEventListener('keydown', e => {
   const typing = e.target.tagName === 'TEXTAREA' || (e.target.tagName === 'INPUT' && !['range', 'checkbox'].includes(e.target.type)) || e.target.tagName === 'SELECT';
   if (!P.el.hidden && !typing && !$$('.ov').some(o => o.classList.contains('on'))) {

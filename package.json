@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {
@@ -52,7 +52,8 @@
         "to": "bin",
         "filter": [
           "ffmpeg.exe",
-          "ffprobe.exe"
+          "ffprobe.exe",
+          "cloudflared.exe"
         ]
       }
     ]
@@ -62,5 +63,5 @@
     "castv2-client": "^1.2.0",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Chromecast : bouton Diffuser dans le lecteur. Choix de la langue (VF/VO) directement dans la fiche du film."
+  "releaseNotes": "Accès à distance protégé par mot de passe (Cloudflare) dans les réglages."
 }

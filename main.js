@@ -25,6 +25,7 @@ const isWin = process.platform === 'win32';
 const BIN = app.isPackaged ? path.join(process.resourcesPath, 'bin') : null;
 const FFMPEG = BIN ? path.join(BIN, isWin ? 'ffmpeg.exe' : 'ffmpeg') : 'ffmpeg';
 const FFPROBE = BIN ? path.join(BIN, isWin ? 'ffprobe.exe' : 'ffprobe') : 'ffprobe';
+const CLOUDFLARED = BIN ? path.join(BIN, isWin ? 'cloudflared.exe' : 'cloudflared') : 'cloudflared';
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true, bypassCSP: true } }
@@ -408,9 +409,18 @@ const API = {
     saveJson('metas.json', metas);
     return metas[keyOf(p)];
   },
-  async settings() { return { tmdbKey: config.tmdbToken ? 'perso' : (secrets.tmdbToken ? 'intégrée' : 'aucune'), lan: !!config.lan, lanUrl: lanServer ? lanUrl() : '' }; },
+  async settings() { return { tmdbKey: config.tmdbToken ? 'perso' : (secrets.tmdbToken ? 'intégrée' : 'aucune'), lan: !!config.lan, lanUrl: lanServer ? lanUrl() : '', remote: !!config.remote, remoteUrl: config.remoteUrl || '', hasToken: !!config.remoteToken, remoteStatus: remote.status, remoteError: remote.error }; },
+  async setRemote(on, token, url) {
+    if (token) config.remoteToken = String(token).trim().replace(/^.*--token\s+/, '').replace(/^.*\s/, '');
+    if (url != null) config.remoteUrl = String(url).trim().replace(/\/+$/, '');
+    config.remote = !!on && !!config.remoteToken;
+    saveJson('config.json', config);
+    stopRemote();
+    if (config.remote) await startRemote();
+    return { remote: config.remote, status: remote.status, error: remote.error };
+  },
   async setTmdbKey(k) { config.tmdbToken = (k || '').trim(); saveJson('config.json', config); for (const key of Object.keys(metas)) if (metas[key] && (metas[key].error || metas[key].none)) delete metas[key]; background(); return true; },
-  async setLan(on) { config.lan = !!on; saveJson('config.json', config); if (on) await startLan(); else if (!castState.player) stopLan(); return { lan: !!lanServer, lanUrl: lanServer ? lanUrl() : '' }; },
+  async setLan(on) { config.lan = !!on; saveJson('config.json', config); if (on) await startLan(); else if (!castState.player && !config.remote) stopLan(); return { lan: !!lanServer, lanUrl: lanServer ? lanUrl() : '' }; },
   async stopStreams() { killStreams(); return true; }
 };
 
@@ -556,6 +566,35 @@ ipcMain.handle('cast', async (_e, action, arg) => {
   return castCmd(action, arg);
 });
 
+
+// ---------- remote access (Cloudflare Tunnel + Cloudflare Access) ----------
+const remote = { proc: null, status: 'off', error: '', retry: null };
+function setRemoteStatus(st, err) { remote.status = st; remote.error = err || ''; notify('remote-status', { status: st, error: remote.error }); }
+async function startRemote() {
+  if (remote.proc || !config.remote || !config.remoteToken) return;
+  await startLan();
+  if (!lanServer) return setRemoteStatus('error', 'port 8686 occupé');
+  setRemoteStatus('connecting');
+  let proc;
+  try { proc = spawn(CLOUDFLARED, ['tunnel', '--no-autoupdate', 'run', '--token', config.remoteToken], { windowsHide: true }); }
+  catch (e) { return setRemoteStatus('error', 'cloudflared introuvable'); }
+  remote.proc = proc;
+  let log = '';
+  const onData = d => {
+    log = (log + d.toString()).slice(-4000);
+    if (/Registered tunnel connection|Connection [a-f0-9-]+ registered/i.test(log) && remote.status !== 'on') setRemoteStatus('on');
+    if (/Unauthorized|invalid token|Provided Tunnel token is not valid/i.test(log)) setRemoteStatus('error', 'jeton du tunnel refusé');
+  };
+  proc.stdout.on('data', onData); proc.stderr.on('data', onData);
+  proc.on('error', () => { remote.proc = null; setRemoteStatus('error', 'cloudflared introuvable'); });
+  proc.on('exit', () => {
+    remote.proc = null;
+    if (config.remote && remote.status !== 'error') { setRemoteStatus('connecting'); clearTimeout(remote.retry); remote.retry = setTimeout(startRemote, 10000); }
+    else if (!config.remote) setRemoteStatus('off');
+  });
+}
+function stopRemote() { clearTimeout(remote.retry); if (remote.proc) { try { remote.proc.kill(); } catch (e) {} remote.proc = null; } setRemoteStatus('off'); }
+
 // ---------- LAN server ----------
 function lanIp() {
   const nets = Object.values(os.networkInterfaces()).flat().filter(n => n && n.family === 'IPv4' && !n.internal);
@@ -575,7 +614,10 @@ function lanHandler(req, res) {
     res.on('close', () => { if (r.proc) { try { r.proc.kill('SIGKILL'); } catch (e) {} } else r.body.destroy(); });
   };
   const from = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
-  if (!config.lan && !(castState.allowed.has(from) && u.pathname.startsWith('/media/'))) { res.writeHead(403); return res.end(); }
+  const local = from === '127.0.0.1' || from === '::1';
+  // Requests arriving through the tunnel come from localhost and carry the Cloudflare Access token: anything else from localhost is refused
+  const ok = local ? (config.remote && !!req.headers['cf-access-jwt-assertion']) : (config.lan || (castState.allowed.has(from) && u.pathname.startsWith('/media/')));
+  if (!ok) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(local ? 'Accès refusé : configure Cloudflare Access sur ce domaine.' : 'Accès refusé'); }
   (async () => {
     if (u.pathname === '/media/subs') {
       if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }); return res.end(); }
@@ -678,8 +720,9 @@ app.whenReady().then(async () => {
   currentDir = config.dir || defaultDir();
   protocol.handle('media', protocolHandler);
   if (config.lan) await startLan();
+  if (config.remote) startRemote();
   createWindow();
   setTimeout(checkUpdate, 8000);
   setInterval(checkUpdate, 6 * 3600e3);
 });
-app.on('window-all-closed', () => { try { if (castState.player) castState.client.stop(castState.player, () => {}); } catch (e) {} killStreams(); app.quit(); });
+app.on('window-all-closed', () => { try { if (castState.player) castState.client.stop(castState.player, () => {}); } catch (e) {} killStreams(); stopRemote(); app.quit(); });

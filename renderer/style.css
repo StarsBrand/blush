@@ -224,3 +224,4 @@ main{padding:8px 0 56px}
 .langs span{font-size:14px;color:var(--mute);margin-right:4px}
 .langs button{border:1px solid var(--line);background:#ffffff0d;border-radius:16px;padding:5px 12px;font-size:14px;color:#e5d7de}
 .langs button[aria-pressed=true]{background:var(--pink);border-color:var(--pink);color:#1a0610;font-weight:600}
+.lan[hidden]{display:none}

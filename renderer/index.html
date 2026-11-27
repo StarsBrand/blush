@@ -36,6 +36,16 @@
       <label for="lanTog">Regarder sur la télé ou le téléphone</label>
       <div class="toggle-row"><button class="switch" id="lanTog" role="switch" aria-checked="false"><i></i></button><span id="lanTx">Désactivé</span></div>
       <div class="lan" id="lanBox" hidden><div class="qr" id="qr"></div><div><p>Sur le même Wi-Fi, ouvre cette adresse dans le navigateur de ta télé ou de ton téléphone :</p><p class="url" id="lanUrl"></p><p>Windows peut te demander d’autoriser Blush sur le réseau : accepte pour les réseaux privés. Le PC doit rester allumé.</p></div></div>
+      <label for="remTog">Accès à distance avec mot de passe</label>
+      <div class="toggle-row"><button class="switch" id="remTog" role="switch" aria-checked="false"><i></i></button><span id="remTx">Désactivé</span></div>
+      <div class="lan" id="remBox" hidden><div style="flex:1">
+        <p>Jeton du tunnel Cloudflare</p>
+        <input id="remToken" class="field" type="password" spellcheck="false" placeholder="Colle ici le jeton (ou la commande) donné par Cloudflare">
+        <p style="margin-top:10px">Adresse</p>
+        <input id="remUrl" class="field" type="text" spellcheck="false" placeholder="https://films.tondomaine.fr">
+        <div class="acts" style="margin-top:12px"><button class="btn pri" id="remSave">Connecter</button></div>
+      </div></div>
+      <p id="remInfo" hidden></p>
       <label for="keyIn">Clé TMDB (affiches et infos)</label>
       <div class="pickrow"><input id="keyIn" type="password" spellcheck="false" placeholder="Clé intégrée utilisée"><button class="btn sec" id="saveKey">Enregistrer</button></div>
     </div>

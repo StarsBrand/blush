@@ -724,7 +724,34 @@ async function openSettings() {
   const s = await desk.settings();
   $('#keyIn').placeholder = s.tmdbKey === 'perso' ? 'Ta clé perso est utilisée' : 'Clé intégrée utilisée';
   paintLan(s.lan, s.lanUrl);
+  paintRemote(s);
 }
+const REM = { on: 'Connecté', connecting: 'Connexion…', error: 'Erreur', off: 'Désactivé' };
+function paintRemote(s) {
+  const on = !!s.remote;
+  $('#remTog').setAttribute('aria-checked', String(on || $('#remBox').dataset.open === '1'));
+  $('#remTx').textContent = on ? (REM[s.remoteStatus || s.status] || 'Activé') + (s.remoteError || s.error ? ' : ' + (s.remoteError || s.error) : '') : 'Désactivé';
+  $('#remBox').hidden = on || $('#remBox').dataset.open !== '1';
+  if (s.remoteUrl != null) $('#remUrl').value = s.remoteUrl;
+  const info = $('#remInfo');
+  info.hidden = !on;
+  info.textContent = on && s.remoteUrl ? 'Ta copine ouvre ' + s.remoteUrl + ' et se connecte avec son email. Le PC doit rester allumé avec Blush ouvert.' : '';
+}
+$('#remTog').onclick = async () => {
+  const s = await desk.settings();
+  if (s.remote) { $('#remBox').dataset.open = '0'; paintRemote(await desk.setRemote(false).then(() => desk.settings())); return; }
+  $('#remBox').dataset.open = $('#remBox').dataset.open === '1' ? '0' : '1';
+  if (s.hasToken && $('#remBox').dataset.open === '1' && s.remoteUrl) { $('#remBox').dataset.open = '0'; await desk.setRemote(true, '', s.remoteUrl); }
+  paintRemote(await desk.settings());
+};
+$('#remSave').onclick = async () => {
+  const tok = $('#remToken').value.trim(), url = $('#remUrl').value.trim();
+  if (!tok) { $('#remToken').focus(); return; }
+  if (!/^https:\/\//.test(url)) { $('#remUrl').focus(); toast('L\u2019adresse doit commencer par https://'); return; }
+  $('#remBox').dataset.open = '0'; $('#remToken').value = '';
+  await desk.setRemote(true, tok, url);
+  paintRemote(await desk.settings());
+};
 function paintLan(on, url) {
   $('#lanTog').setAttribute('aria-checked', String(!!on));
   $('#lanTx').textContent = on ? 'Activé' : 'Désactivé';
@@ -822,6 +849,7 @@ async function boot() {
     desk.on('tmdb-error', msg => toast(msg + ' : vérifie la clé dans les réglages'));
     const showUpdate = u => { if (u) { updBanner = ['Blush ' + u.version + ' est prête à être installée.', 'Mettre à jour maintenant', () => desk.installUpdate()]; banner(''); } };
     desk.on('update-ready', showUpdate);
+    desk.on('remote-status', () => { if ($('#settings').classList.contains('on')) desk.settings().then(paintRemote); });
     desk.updateStatus().then(showUpdate).catch(() => {});
     desk.version().then(v => { const el = $('#ver'); if (el) el.textContent = 'Blush ' + v; }).catch(() => {});
   }

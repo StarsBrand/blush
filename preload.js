@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('blush', {
   settings: () => call('settings'),
   setTmdbKey: k => call('setTmdbKey', k),
   setLan: on => call('setLan', on),
+  setRemote: (on, token, url) => call('setRemote', on, token, url),
   stopStreams: () => call('stopStreams'),
   openExternal: p => ipcRenderer.invoke('open-external', p),
   openUrl: u => ipcRenderer.invoke('open-url', u),

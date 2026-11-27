@@ -39,6 +39,7 @@ jobs:
           npm_config_platform=win32 npm_config_arch=x64 npm i ffmpeg-static@5 ffprobe-static@3
           cp node_modules/ffmpeg-static/ffmpeg.exe "$GITHUB_WORKSPACE/bin/"
           cp node_modules/ffprobe-static/bin/win32/x64/ffprobe.exe "$GITHUB_WORKSPACE/bin/"
+          curl -fsSL -o "$GITHUB_WORKSPACE/bin/cloudflared.exe" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe
       - name: Package
         if: env.SKIP != '1'
         run: |

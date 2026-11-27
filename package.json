@@ -59,5 +59,6 @@
   },
   "dependencies": {
     "qrcode-generator": "^1.4.4"
-  }
+  },
+  "releaseNotes": "Mises à jour automatiques : à partir de cette version, Blush se met à jour toute seule."
 }

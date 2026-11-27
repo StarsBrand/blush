@@ -20,4 +20,4 @@ Télécharge `Blush-Setup-x.y.z.exe` dans la dernière [Release](https://github.
 Publier une mise à jour : créer une Release `vX.Y.Z` avec l'installeur en pièce jointe et une ligne `sha256: <hash>` dans la description. Blush la télécharge, vérifie l'empreinte et propose l'installation.
 
 ## Publier une version
-Ajouter le secret `TMDB_TOKEN` dans Settings > Secrets and variables > Actions, puis pousser un tag `vX.Y.Z` : GitHub Actions construit l'installeur et crée la Release.
+Ajouter le secret `TMDB_TOKEN` dans Settings > Secrets and variables > Actions, puis changer `version` (et `releaseNotes`) dans package.json et pousser sur main : GitHub Actions construit l'installeur et crée la Release `vX.Y.Z`.

@@ -20,7 +20,7 @@ const api = desk || (isWeb ? {
   stateGet: () => call('stateGet'), unlockProfile: (id, pw) => call('unlockProfile', id, pw), profileData: (id, t) => call('profileData', id, t),
   profileSave: (p, t, pw) => call('profileSave', p, t, pw), profileDelete: (id, t) => call('profileDelete', id, t),
   statePatch: (id, t, k, v) => call('statePatch', id, t, k, v), nowPlaying: () => call('nowPlaying'), reviews: k => call('reviews', k), ratingStats: () => call('ratingStats'), groupSave: (t, g) => call('groupSave', t, g), groupDelete: (t, id) => call('groupDelete', t, id), profileMove: (t, p, g) => call('profileMove', t, p, g), adminClearPassword: (t, p) => call('adminClearPassword', t, p), adminTransfer: (t, p) => call('adminTransfer', t, p), sprite: p => call('sprite', p), accent: p => call('accent', p),
-  tmdbSearch: q => call('tmdbSearch', q), subSearch: q => call('subSearch', q), requestList: (i, t) => call('requestList', i, t), requestAdd: (i, t, it) => call('requestAdd', i, t, it), requestSet: (i, t, r, st) => call('requestSet', i, t, r, st), requestDelete: (i, t, r) => call('requestDelete', i, t, r), requestAck: (i, t) => call('requestAck', i, t),
+  journalPlay: (i, t, title) => call('journalPlay', i, t, title), guestJoin: c => call('guestJoin', c), tmdbSearch: q => call('tmdbSearch', q), subSearch: q => call('subSearch', q), requestList: (i, t) => call('requestList', i, t), requestAdd: (i, t, it) => call('requestAdd', i, t, it), requestSet: (i, t, r, st) => call('requestSet', i, t, r, st), requestDelete: (i, t, r) => call('requestDelete', i, t, r), requestAck: (i, t) => call('requestAck', i, t),
   hubSend: (t, d) => call('hubSend', t, d, CID)
 } : null);
 const URLS = {
@@ -829,8 +829,23 @@ const showPrefGet = (f, k) => { const key = showKeyOf(f), sp = key && D.filmPref
 const showPrefSet = (f, k, v) => { const key = showKeyOf(f); if (key) filmPref({ path: key }, k, v); };
 const adOf = f => (f && (D.filmPrefs[f.path] || {}).ad) || 0;
 const filmPref = (f, k, v) => { D.filmPrefs[f.path] = Object.assign(D.filmPrefs[f.path] || {}, { [k]: v }); saveP('filmPrefs'); };
+const toMin = h => { const [a, b] = String(h).split(':').map(Number); return a * 60 + b; };
+function kidGate() {
+  if (!me || !me.kid) return '';
+  const h = me.kidHours;
+  if (h) { const n = new Date(), m = n.getHours() * 60 + n.getMinutes(), a = toMin(h.from), b = toMin(h.to); const ok = a <= b ? m >= a && m < b : m >= a || m < b; if (!ok) return 'Blush est ouvert de ' + h.from.replace(':', ' h ') + ' à ' + h.to.replace(':', ' h ') + '. À tout à l’heure !'; }
+  if (me.kidLimit && kidUsed() >= me.kidLimit) return 'Tu as utilisé ton temps d’écran du jour. À demain !';
+  return '';
+}
+const kidUsed = () => ((D.stats.days || {})[dayKey(Date.now())] || 0) / 60;
+function kidStop(msg) { closePlayer(); closeAll(); $('#kidMsg').textContent = msg; $('#kidstop').classList.add('on'); }
+setInterval(() => { if (me && me.kid && P.film && !$('#player').hidden) { const g = kidGate(); if (g) kidStop(g); } }, 15000);
 async function openPlayer(f, fromStart, opts = {}) {
   if (!api) return;
+  { const kg = kidGate(); if (kg) { kidStop(kg); return; } }
+  if (isWeb) await measureBw();
+  if (me && me.kid && me.kidLimit) { const left = Math.round(me.kidLimit - kidUsed()); if (left > 0 && left < me.kidLimit) toast('Il te reste ' + left + ' min aujourd’hui'); }
+  if (me && api.journalPlay) api.journalPlay(me.id, token, T(f) + (f.ep ? ' ' + epCode(f) : '')).catch(() => {});
   const keepCast = P.cast && P.cast.device;
   if (keepCast) P.cast = null;
   closeAll();
@@ -864,11 +879,36 @@ async function openPlayer(f, fromStart, opts = {}) {
   if (api.sprite) api.sprite(f.path).then(s => { if (P.film === f) P.sprite = s; }).catch(() => {});
   sendStatus();
 }
+const LAN_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
+const BW = { mbps: 0, at: 0, step: 0, stalls: [], drop: 0 };
+const QS = [0, 1080, 720, 480, 360];
+const bwTier = m => m >= 25 ? 0 : m >= 10 ? 1080 : m >= 5 ? 720 : m >= 2.5 ? 480 : 360;
 function quality() {
   if (!isWeb) return 0;
   const q = store.get('quality', 'auto');
-  if (q === 'auto') return /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname) ? 0 : 720;
-  return Number(q) || 0;
+  if (q !== 'auto') return Number(q) || 0;
+  if (LAN_HOST.test(location.hostname)) return 0;
+  if (!BW.at) return 720;
+  return QS[Math.min(QS.length - 1, QS.indexOf(bwTier(BW.mbps)) + BW.step)];
+}
+function qualInfo() {
+  const el = $('#oQualInfo'); if (!el) return;
+  el.textContent = isWeb && store.get('quality', 'auto') === 'auto' && !LAN_HOST.test(location.hostname) && BW.at ? '≈ ' + BW.mbps.toFixed(1).replace('.', ',') + ' Mb/s, ' + (quality() ? quality() + 'p' : 'originale') : '';
+}
+async function measureBw(force) {
+  if (!isWeb || store.get('quality', 'auto') !== 'auto' || LAN_HOST.test(location.hostname)) return;
+  if (!force && Date.now() - BW.at < 5 * 60e3) return;
+  const ac = new AbortController(), kill = setTimeout(() => ac.abort(), 7000);
+  let got = 0, t0 = 0;
+  try {
+    const r = await fetch('/media/speed?bytes=500000&n=' + Date.now(), { cache: 'no-store', signal: ac.signal });
+    t0 = performance.now();
+    const rd = r.body.getReader();
+    for (;;) { const { done, value } = await rd.read(); if (done) break; got += value.length; }
+  } catch (e) { /* aborted: use what arrived */ }
+  clearTimeout(kill);
+  const dt = (performance.now() - t0) / 1000;
+  if (t0 && got > 20000 && dt > 0) { BW.mbps = Math.min(500, got * 8 / dt / 1e6); BW.at = Date.now(); BW.step = 0; qualInfo(); }
 }
 async function load(t) {
   const f = P.film, pr = P.pr, id = ++P.loadId;
@@ -1149,7 +1189,7 @@ function buildOpts() {
   const seg = (id, items, curv, attr) => { $(id).innerHTML = items.map(([v, t]) => '<button data-' + attr + '="' + esc(v) + '" aria-pressed="' + (String(curv) === String(v)) + '">' + esc(t) + '</button>').join(''); };
   seg('#oSpeed', SPEEDS.map(s => [s, String(s).replace('.', ',') + 'x']), store.get('speed', 1), 'speed');
   seg('#oSleep', [['0', 'Non'], ['15', '15 min'], ['30', '30 min'], ['60', '1 h'], ['end', 'Fin']], P.sleepEnd === -1 ? 'end' : P.sleepEnd ? String(P.sleepMin) : '0', 'sleep');
-  seg('#oQual', [['auto', 'Auto'], ['0', 'Originale'], ['720', '720p'], ['480', '480p']], store.get('quality', 'auto'), 'qual');
+  seg('#oQual', [['auto', 'Auto'], ['0', 'Originale'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']], store.get('quality', 'auto'), 'qual'); qualInfo();
   seg('#oSize', SIZES.map(s => [s[0], s[0]]), store.get('subSize', 'M'), 'ssize');
   seg('#oBg', BGS.map(s => [s[0], s[0]]), store.get('subBg', 'Léger'), 'sbg');
   seg('#oCol', COLS.map(s => [s[0], s[0]]), store.get('subCol', 'Blanc'), 'scol');
@@ -1236,7 +1276,15 @@ function dialogBoost() {
 P.v.addEventListener('timeupdate', () => { if (P.dragging === false) paintPlayer(); preloadNext(); if (Date.now() - P.saveT > 5000) { P.saveT = Date.now(); saveProgress(false); sendStatus(); } });
 P.v.addEventListener('progress', paintPlayer);
 P.v.addEventListener('playing', () => { $('#spin').hidden = true; });
-P.v.addEventListener('waiting', () => { $('#spin').hidden = false; });
+P.v.addEventListener('waiting', () => {
+  $('#spin').hidden = false;
+  if (!isWeb || store.get('quality', 'auto') !== 'auto' || LAN_HOST.test(location.hostname) || P.v.seeking || P.v.paused || !P.film) return;
+  const now = Date.now(); BW.stalls = BW.stalls.filter(t => now - t < 25000); BW.stalls.push(now);
+  if (BW.stalls.length >= 3 && now - BW.drop > 30000 && quality() > 360) {
+    BW.drop = now; BW.stalls = []; BW.step++; qualInfo(); toast('Connexion lente : qualité réduite à ' + quality() + 'p');
+    load(cur());
+  }
+});
 P.v.addEventListener('canplay', () => { $('#spin').hidden = true; });
 P.v.addEventListener('play', () => { if (P.brkEnd) endBreak(false); if (store.get('dialog', false) || store.get('night', false)) dialogBoost(); partyPush(); sendStatus(); });
 P.v.addEventListener('pause', () => { partyPush(); sendStatus(); });
@@ -1544,7 +1592,7 @@ $('#whoGrid').addEventListener('drop', async e => {
 function editProfile(p) {
   editing = p;
   const asAdmin = manage && !!adminTok && p && tokens[p.id] !== adminTok;
-  edit = { color: p ? p.color : profiles.length % SWATCH.length, theme: p ? p.theme : 0, avatar: p ? p.avatar : '', kid: p ? p.kid : false, pwOff: false, group: p ? p.group || '' : '' };
+  edit = { color: p ? p.color : profiles.length % SWATCH.length, theme: p ? p.theme : 0, avatar: p ? p.avatar : '', kid: p ? p.kid : false, pwOff: false, group: p ? p.group || '' : '', asAdmin, kidFrom: p && p.kidHours ? p.kidHours.from : '', kidTo: p && p.kidHours ? p.kidHours.to : '', kidLim: p ? p.kidLimit || 0 : 0 };
   $('#profTitle').textContent = p ? 'Modifier le profil' : (profiles.length ? 'Nouveau profil' : 'Bienvenue sur Blush, crée ton profil');
   $('#profName').value = p ? p.name : '';
   $('#profPw').value = '';
@@ -1571,11 +1619,15 @@ function paintEdit() {
   $('#profAv').onclick = () => $('#profFile').click();
   $('#profPhotoDel').hidden = !edit.avatar;
   $('#profKid').setAttribute('aria-checked', String(!!edit.kid));
+  $('#kidRules').hidden = !(edit.kid && edit.asAdmin); $('#kidFrom').value = edit.kidFrom; $('#kidTo').value = edit.kidTo; $('#kidLim').value = String(edit.kidLim || 0);
   $('#pwOff').setAttribute('aria-checked', String(!!edit.pwOff));
 }
 $('#swatches').addEventListener('click', e => { const b = e.target.closest('[data-sw]'); if (b) { edit.color = Number(b.dataset.sw); paintEdit(); } });
 $('#themes').addEventListener('click', e => { const b = e.target.closest('[data-th]'); if (b) { edit.theme = Number(b.dataset.th); applyTheme(edit.theme); paintEdit(); } });
 $('#profKid').onclick = () => { edit.kid = !edit.kid; paintEdit(); };
+$('#kidFrom').oninput = e => { edit.kidFrom = e.target.value; };
+$('#kidTo').oninput = e => { edit.kidTo = e.target.value; };
+$('#kidLim').onchange = e => { edit.kidLim = Number(e.target.value) || 0; };
 $('#pwOff').onclick = () => { edit.pwOff = !edit.pwOff; paintEdit(); };
 $('#profName').oninput = () => { if (!edit.avatar) paintEdit(); };
 $('#profPhoto').onclick = () => $('#profFile').click();
@@ -1602,6 +1654,7 @@ $('#profSave').onclick = async () => {
     const first = !profiles.length;
     const body = { id: editing ? editing.id : undefined, name, color: edit.color, theme: edit.theme, avatar: edit.avatar, kid: edit.kid };
     if (!$('#profAdmin').hidden) body.group = $('#profGroup').value;
+    if (edit.asAdmin && edit.kid) { body.kidHours = edit.kidFrom && edit.kidTo ? { from: edit.kidFrom, to: edit.kidTo } : null; body.kidLimit = Number(edit.kidLim) || 0; }
     const r = await api.profileSave(body, editTok(), pw);
     if (!(manage && adminTok && editing && editing.id !== adminP().id)) { tokens[r.profile.id] = r.token; if (!desk) store.set('tokens', tokens); }
     if (editing && editing.admin && r.token) adminTok = adminTok || '';
@@ -1665,16 +1718,31 @@ function askPassword(p, then) {
   $('#lockAv').innerHTML = avatarHtml(p, 'big');
   $('#lockTitle').textContent = p.name;
   $('#lockPw').value = ''; $('#lockErr').hidden = true;
+  pinBuf = ''; $('#lock .set').classList.toggle('pinmode', !!p.pin); $('#lockPad').hidden = !p.pin; if (p.pin) pinPaint();
   $('#lock').classList.add('on');
-  setTimeout(() => $('#lockPw').focus(), 50);
+  if (!p.pin) setTimeout(() => $('#lockPw').focus(), 50);
 }
+let pinBuf = '';
+const pinPaint = () => { $('#lockDots').innerHTML = [0, 1, 2, 3].map(i => '<i class="' + (i < pinBuf.length ? 'on' : '') + '"></i>').join(''); };
+$('#lockKeys').innerHTML = [1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, 'del'].map(k => k === '' ? '<span></span>' : '<button data-pin="' + k + '" aria-label="' + (k === 'del' ? 'Effacer' : k) + '">' + (k === 'del' ? '⌫' : k) + '</button>').join('');
+function pinKey(k) {
+  if (!lockFor || !lockFor.pin) return;
+  if (k === 'del') pinBuf = pinBuf.slice(0, -1); else if (pinBuf.length < 4) pinBuf += k;
+  pinPaint();
+  if (pinBuf.length === 4) { $('#lockPw').value = pinBuf; $('#lockGo').click(); }
+}
+$('#lockKeys').addEventListener('click', e => { const b = e.target.closest('[data-pin]'); if (b) pinKey(b.dataset.pin); });
+document.addEventListener('keydown', e => {
+  if (!$('#lock').classList.contains('on') || !lockFor || !lockFor.pin || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (/^\d$/.test(e.key)) { pinKey(e.key); e.preventDefault(); e.stopImmediatePropagation(); } else if (e.key === 'Backspace') { pinKey('del'); e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
 $('#lockGo').onclick = async () => {
   try {
     const t = await api.unlockProfile(lockFor.id, $('#lockPw').value);
     tokens[lockFor.id] = t; if (!desk) store.set('tokens', tokens);
     $('#lock').classList.remove('on');
     lockThen(t);
-  } catch (e) { $('#lockErr').textContent = cleanErr(e); $('#lockErr').hidden = false; $('#lockPw').select(); }
+  } catch (e) { $('#lockErr').textContent = cleanErr(e); $('#lockErr').hidden = false; $('#lockPw').select(); if (lockFor && lockFor.pin) { pinBuf = ''; pinPaint(); const d = $('#lockDots'); d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); } }
 };
 $('#lockPw').onkeydown = e => { if (e.key === 'Enter') $('#lockGo').click(); };
 $('#lockClose').onclick = () => $('#lock').classList.remove('on');
@@ -1703,6 +1771,7 @@ async function selectProfile(id, tok) {
   setView('home');
   showNotes();
   loadRequests(); ackRequests();
+  if (isWeb) setTimeout(measureBw, 1500);
 }
 async function migrateV2(pid, tok) {
   // history saved by Blush 2.x lived in this window's storage
@@ -1740,6 +1809,7 @@ async function openSettings() {
   $('#keyIn').placeholder = s.tmdbKey === 'perso' ? 'Ta clé perso est utilisée' : 'Clé intégrée utilisée';
   $('#osIn').placeholder = s.osKey ? 'Clé enregistrée' : 'Aucune clé';
   $$('[data-opt]').forEach(b => b.setAttribute('aria-checked', String(!!s[b.dataset.opt])));
+  $('#adminOpen').hidden = !isAdmin();
   $('#ver').textContent = 'Blush ' + s.version + ' · encodage vidéo : ' + (s.gpu === 'processeur' ? 'processeur' : 'carte graphique (' + s.gpu.replace('h264_', '') + ')');
   paintLan(s.lan, s.lanUrl);
   paintRemoteSet(s);
@@ -2469,6 +2539,92 @@ async function subSearchRun(q) {
 }
 $('#rows').addEventListener('click', e => { if (e.target.closest('[data-rqfrom]')) openRequests(query); });
 
+
+// =====================================================================
+// Admin: guest links, activity journal, remote usage
+// =====================================================================
+const ADM = { qr: '' };
+const JK = { login: 's’est connecté', loginfail: 'mot de passe incorrect', play: 'a lancé', profile: 'a modifié son profil', profilenew: 'nouveau profil', guest: 'a ouvert un lien invité', guestnew: 'lien invité créé', guestdel: 'lien invité révoqué' };
+const VIA = { app: 'App', lan: 'Wi-Fi', remote: 'Distant' };
+const left = exp => { const m = Math.max(0, Math.round((exp - Date.now()) / 60000)); return m >= 120 ? Math.round(m / 60) + ' h' : m + ' min'; };
+function paintGuests(list) {
+  $('#gList').innerHTML = list.length ? list.map(g => '<div class="gst"><div><b>' + esc(g.name) + '</b><span>expire dans ' + left(g.exp) + '</span></div>' + (g.url ? '<code>' + esc(g.url) + '</code><div class="rqact"><button class="btn sec sm" data-gcopy="' + esc(g.url) + '">Copier</button><button class="btn sec sm" data-gqr="' + esc(g.url) + '">QR code</button><button class="btn sec sm" data-grev="' + esc(g.code) + '">Révoquer</button></div>' : '<p class="meta">Active le partage Wi-Fi ou l’accès à distance pour obtenir une adresse.</p>') + '</div>').join('') + (ADM.qr ? '<div class="qr" id="gQr">' + ADM.qr + '</div>' : '') : '<p class="meta">Aucun lien actif.</p>';
+}
+function paintRemStats(r) {
+  const mx = Math.max(1, ...r.days.map(d => d.mb));
+  $('#remStats').innerHTML = '<div class="kpis"><div><b>' + r.logins + '</b><span>connexions</span></div><div><b>' + r.plays + '</b><span>lectures</span></div><div><b>' + (r.totalMb >= 1024 ? (r.totalMb / 1024).toFixed(1).replace('.', ',') + ' Go' : r.totalMb + ' Mo') + '</b><span>envoyés</span></div><div><b>' + (r.countries.map(c => c[0]).join(' ') || '–') + '</b><span>pays</span></div></div>' +
+    '<div class="mbars" role="img" aria-label="Données envoyées par jour sur 14 jours">' + r.days.map(d => '<i title="' + esc(d.d + ' : ' + d.mb + ' Mo, ' + d.visitors + ' visiteur(s)') + '" style="height:' + Math.max(3, d.mb / mx * 100) + '%"></i>').join('') + '</div><p class="meta">14 derniers jours, en Mo envoyés. Visiteurs distincts par jour : ' + r.days.map(d => d.visitors).join(' · ') + '</p>' +
+    (r.last.length ? '<ul class="carelist">' + r.last.map(e => '<li><span>' + esc(new Date(e.t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) + '</span><span style="flex:1;color:var(--ink)">' + esc(e.name) + '</span><span>' + esc(e.cc || '?') + '</span></li>').join('') + '</ul>' : '<p class="meta">Aucune connexion à distance enregistrée.</p>');
+}
+function paintJournal(list) {
+  $('#jList').innerHTML = list.length ? '<ul class="jlist">' + list.slice(0, 120).map(e => '<li class="' + (e.k === 'loginfail' ? 'bad' : '') + '"><time>' + esc(new Date(e.t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) + '</time><span><b>' + esc(e.name || '–') + '</b> ' + esc(JK[e.k] || e.k) + (e.d && e.k === 'play' ? ' « ' + esc(e.d) + ' »' : e.d && e.k === 'loginfail' ? ' (' + esc(e.d) + ')' : '') + '</span><em>' + esc(VIA[e.via] || e.via) + (e.via !== 'app' && e.ip ? ' · ' + esc(e.ip) : '') + (e.cc ? ' · ' + esc(e.cc) : '') + '</em></li>').join('') + '</ul>' : '<p class="meta">Rien pour l’instant.</p>';
+}
+async function openAdmin() {
+  if (!token) { toast('Mets d’abord un mot de passe sur ton profil admin'); return; }
+  closeAll(); $('#admin').classList.add('on'); ADM.qr = '';
+  const run = async (fn, ok, box) => { try { ok(await fn(token)); } catch (e) { $(box).innerHTML = '<p class="meta">' + esc(cleanErr(e)) + '</p>'; } };
+  await Promise.all([run(desk.guestList, paintGuests, '#gList'), run(desk.remoteStats, paintRemStats, '#remStats'), run(desk.journal, paintJournal, '#jList')]);
+}
+$('#adminOpen').onclick = () => { if (desk) openAdmin(); };
+$('#gNew').onclick = async () => {
+  try { const r = await desk.guestCreate(token, Number($('#gHours').value), 'Invité'); ADM.qr = ''; if (r.url) { try { const qr = window.qrcode(0, 'M'); qr.addData(r.url); qr.make(); ADM.qr = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch (e) {} } paintGuests(await desk.guestList(token)); toast(r.url ? 'Lien créé' : 'Lien créé, mais aucune adresse : active le partage'); } catch (e) { toast(cleanErr(e)); }
+};
+$('#admin').addEventListener('click', async e => {
+  const cp = e.target.closest('[data-gcopy]'), qr = e.target.closest('[data-gqr]'), rv = e.target.closest('[data-grev]');
+  try {
+    if (cp) { await navigator.clipboard.writeText(cp.dataset.gcopy); toast('Lien copié'); }
+    else if (qr) { const q = window.qrcode(0, 'M'); q.addData(qr.dataset.gqr); q.make(); ADM.qr = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); paintGuests(await desk.guestList(token)); }
+    else if (rv) { await desk.guestRevoke(token, rv.dataset.grev); ADM.qr = ''; paintGuests(await desk.guestList(token)); toast('Lien révoqué'); }
+  } catch (err) { toast(cleanErr(err)); }
+});
+
+
+// =====================================================================
+// Gamepad (Xbox and other standard controllers)
+// =====================================================================
+const GP = { prev: {}, rep: {}, raf: 0 };
+const GP_DIR = { u: 'ArrowUp', d: 'ArrowDown', l: 'ArrowLeft', r: 'ArrowRight' };
+function gpKey(k) { document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); }
+function gpPress(k) {
+  document.body.classList.add('gp');
+  const ovOn = $$('.ov').some(o => o.classList.contains('on')), menu = $$('.pmenu').some(m => !m.hidden);
+  const inPlayer = !P.el.hidden && !P.el.classList.contains('mini') && !ovOn;
+  if (inPlayer && !menu) {
+    wake();
+    const m = { u: 'ArrowUp', d: 'ArrowDown', l: 'ArrowLeft', r: 'ArrowRight', a: ' ', b: 'Escape', y: 's', x: 'n', lb: 'ArrowLeft', rb: 'ArrowRight', start: 'f', back: '?' }[k];
+    if (m) gpKey(m);
+    return;
+  }
+  if (inPlayer && menu) wake();
+  if (GP_DIR[k]) { moveFocus(GP_DIR[k]); return; }
+  if (k === 'a') { const a = document.activeElement; if (a && a !== document.body) a.click(); else moveFocus('ArrowDown'); return; }
+  if (k === 'b') { if (menu) $$('.pmenu').forEach(m => { m.hidden = true; }); else gpKey('Escape'); return; }
+  if (inPlayer) return;
+  if (k === 'y') { $('#pickBtn').click(); return; }
+  if (k === 'x') { openSettings(); return; }
+  if (k === 'start') { closeAll(); setView('home'); return; }
+  if (k === 'lb' || k === 'rb') {
+    const tabs = $$('#tabs [data-view]'), i = tabs.findIndex(b => b.hasAttribute('aria-current')), n = tabs[(i + (k === 'rb' ? 1 : tabs.length - 1)) % tabs.length];
+    if (n && !ovOn) { $('#q').value = ''; query = ''; setView(n.dataset.view); }
+  }
+}
+function gpPoll(ts) {
+  const pads = (navigator.getGamepads ? [...navigator.getGamepads()] : []).filter(Boolean);
+  if (!pads.length) { GP.raf = 0; return; }
+  const g = pads[0], b = i => !!(g.buttons[i] && g.buttons[i].pressed), ax = g.axes || [];
+  const st = { u: b(12) || ax[1] < -0.6, d: b(13) || ax[1] > 0.6, l: b(14) || ax[0] < -0.6, r: b(15) || ax[0] > 0.6, a: b(0), b: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5), back: b(8), start: b(9) };
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !['range', 'checkbox'].includes(document.activeElement.type);
+  for (const k of Object.keys(st)) {
+    const on = st[k], was = GP.prev[k];
+    if (on && !was) { if (!typing || k === 'b') gpPress(k); GP.rep[k] = ts + 450; }
+    else if (on && was && GP_DIR[k] && ts >= GP.rep[k]) { if (!typing) gpPress(k); GP.rep[k] = ts + 110; }
+    GP.prev[k] = on;
+  }
+  GP.raf = requestAnimationFrame(gpPoll);
+}
+window.addEventListener('gamepadconnected', () => { toast('Manette connectée : A valider, B retour, Y « que regarder »'); if (!GP.raf) GP.raf = requestAnimationFrame(gpPoll); });
+document.addEventListener('mousemove', () => document.body.classList.remove('gp'));
+
 // =====================================================================
 // Global events
 // =====================================================================
@@ -2658,7 +2814,14 @@ async function boot() {
   await refreshProfiles();
   const last = store.get('lastProfile', null);
   const lastP = profiles.find(p => p.id === last);
-  if (profiles.length === 1 && !profiles[0].locked) await selectProfile(profiles[0].id);
+  let joined = false;
+  const inv = isWeb ? (new URLSearchParams(location.search).get('invite') || (store.get('guest', null) || {}).code) : '';
+  if (inv && api.guestJoin) {
+    try { const g = await api.guestJoin(inv); store.set('guest', { code: inv }); profiles.push(g.profile); tokens[g.profile.id] = g.token; joined = true; try { history.replaceState(null, '', location.pathname); } catch (e) {} await selectProfile(g.profile.id, g.token); }
+    catch (e) { store.del('guest'); setTimeout(() => toast('Ce lien invité a expiré'), 800); }
+  }
+  if (joined) { /* guest session */ }
+  else if (profiles.length === 1 && !profiles[0].locked) await selectProfile(profiles[0].id);
   else if (lastP && !lastP.locked && isWeb) await selectProfile(lastP.id);
   else if (!profiles.length && desk && store.get('profiles', null)) {
     // first launch after the update from 2.x: recreate the first profile, history follows

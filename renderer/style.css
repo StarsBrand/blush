@@ -675,3 +675,34 @@ body.miniplay #rows,body.miniplay main{padding-bottom:230px}
 mark{background:color-mix(in srgb,var(--pink) 35%,transparent);color:inherit;border-radius:3px;padding:0 2px}
 .fix-grid>p.meta{grid-column:1/-1}
 .set .score{font:700 48px/1 Sora,sans-serif;color:var(--tx,var(--pink));margin:0}
+
+/* lot 5: PIN pad, kid stop, admin */
+.pinpad{display:grid;justify-items:center;gap:16px;margin:10px 0 4px}
+.pindots{display:flex;gap:14px}
+.pindots i{width:14px;height:14px;border-radius:50%;border:2px solid var(--bd2);transition:background .12s}
+.pindots i.on{background:var(--pink);border-color:var(--pink)}
+.pindots.shake{animation:shake .35s}
+@keyframes shake{20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-5px)}80%{transform:translateX(5px)}}
+.pinkeys{display:grid;grid-template-columns:repeat(3,64px);gap:10px}
+.pinkeys button{height:56px;border-radius:50%;border:1px solid var(--line);background:var(--panel2);color:var(--ink);font:600 20px Sora,sans-serif}
+.pinkeys button:hover{border-color:var(--pink)}.pinkeys button:active{background:var(--pink);color:#2a0b1c}
+.pinmode label[for=lockPw],.pinmode #lockPw,.pinmode .acts{display:none}
+.kidto{align-self:center;color:var(--mute)}
+#kidRules .pickrow{align-items:center}#kidRules .field{height:40px}
+.gst{display:grid;gap:6px;padding:10px 0;border-bottom:1px solid var(--line)}
+.gst>div:first-child{display:flex;gap:10px;align-items:baseline}.gst span{color:var(--mute);font-size:13px}
+.gst code{font:13px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;background:var(--deep);border-radius:8px;padding:6px 8px}
+#gQr{width:160px;margin:12px 0 0;background:#fff;padding:6px;border-radius:10px}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}
+.kpis div{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid}
+.kpis b{font:600 20px Sora,sans-serif}.kpis span{font-size:12px;color:var(--mute)}
+.mbars{display:flex;align-items:flex-end;gap:4px;height:70px;margin:8px 0 4px}
+.mbars i{flex:1;background:var(--pink);border-radius:3px 3px 0 0;min-height:3px}
+.jlist{list-style:none;margin:6px 0 0;padding:0;max-height:300px;overflow:auto}
+.jlist li{display:grid;grid-template-columns:96px 1fr auto;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.jlist time{color:var(--mute)}.jlist em{font-style:normal;color:var(--mute);font-size:12px;white-space:nowrap}.jlist li.bad span{color:#e5484d}
+
+body.gp :focus{outline:3px solid var(--pink);outline-offset:3px;border-radius:8px}
+body.gp .card:focus{transform:scale(1.04)}
+#gHours{flex:0 0 160px;width:160px}
+#admin .pickrow .btn{flex:none}

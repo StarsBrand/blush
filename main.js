@@ -164,7 +164,7 @@ function serveStream(file, q) {
   if (t > 0) args.push('-ss', t.toFixed(3));
   args.push('-i', file, '-map', '0:v:0', '-map', `0:a:${a}?`);
   if (enc) {
-    if (qh) args.push('-vf', `scale=-2:'min(${qh},ih)'`, '-maxrate', qh >= 720 ? '3M' : '1.5M', '-bufsize', qh >= 720 ? '6M' : '3M');
+    if (qh) { const rate = qh >= 1080 ? ['6M', '12M'] : qh >= 720 ? ['3M', '6M'] : qh >= 480 ? ['1.5M', '3M'] : ['0.8M', '1.6M']; args.push('-vf', `scale=-2:'min(${qh},ih)'`, '-maxrate', rate[0], '-bufsize', rate[1]); }
     args.push(...encoderArgs(), '-bf', '0', '-pix_fmt', 'yuv420p', '-g', '48');
   } else { args.push('-c:v', 'copy'); if (hevc) args.push('-tag:v', 'hvc1'); }
   if (ad > 0) args.push('-af', `adelay=${ad}:all=1`);
@@ -566,7 +566,7 @@ let state = { profiles: [], data: {} };
 // ---------- profiles with optional password ----------
 const tokens = new Map(); // token -> profile id
 const attempts = {};
-function publicProfile(p) { return { id: p.id, name: p.name, color: p.color || 0, theme: p.theme || 0, kid: !!p.kid, avatar: p.avatar || '', locked: !!p.pwHash, group: p.group || '', admin: p.id === adminId() }; }
+function publicProfile(p) { return { id: p.id, name: p.name, color: p.color || 0, theme: p.theme || 0, kid: !!p.kid, avatar: p.avatar || '', locked: !!p.pwHash, group: p.group || '', admin: p.id === adminId(), pin: !!p.pin, kidHours: p.kid ? p.kidHours || null : null, kidLimit: p.kid ? p.kidLimit || 0 : 0 }; }
 function adminId() { if (!state.adminId || !state.profiles.some(p => p.id === state.adminId)) state.adminId = state.profiles[0] ? state.profiles[0].id : ''; return state.adminId; }
 const isAdminTok = tok => !!tok && tokens.get(tok) === adminId();
 function needAdmin(tok) {
@@ -574,7 +574,7 @@ function needAdmin(tok) {
   if (!a || !isAdminTok(tok)) throw new Error('réservé au compte admin');
   if (!a.pwHash) throw new Error('mets d\u2019abord un mot de passe sur le profil admin');
 }
-function setPw(p, pw) { p.pwSalt = crypto.randomBytes(16).toString('hex'); p.pwHash = crypto.scryptSync(pw, p.pwSalt, 32).toString('hex'); }
+function setPw(p, pw) { p.pin = /^\d{4}$/.test(pw); p.pwSalt = crypto.randomBytes(16).toString('hex'); p.pwHash = crypto.scryptSync(pw, p.pwSalt, 32).toString('hex'); }
 function checkPw(p, pw) { const h = crypto.scryptSync(pw, p.pwSalt, 32); return crypto.timingSafeEqual(h, Buffer.from(p.pwHash, 'hex')); }
 function grantToken(pid) { const t = crypto.randomBytes(24).toString('hex'); tokens.set(t, pid); return t; }
 function needToken(pid, token) {
@@ -652,6 +652,40 @@ async function subSearch(q) {
   return out;
 }
 
+// ---------- lot 5: activity journal, remote stats, guest links ----------
+let journal = [], remoteDays = {}, ctx = null, statsDirty = false;
+function logEvent(kind, pid, detail) {
+  const p = state.profiles.find(x => x.id === pid);
+  journal.push({ t: Date.now(), k: kind, pid: pid || '', name: p ? p.name : '', d: String(detail || '').slice(0, 140), via: ctx ? ctx.via : 'app', ip: ctx ? ctx.ip : '', cc: ctx ? ctx.cc : '' });
+  if (journal.length > 600) journal.splice(0, journal.length - 600);
+  saveJson('journal.json', journal);
+  if (ctx && ctx.via === 'remote') { const d = dayStat(); if (kind === 'login') d.logins++; if (kind === 'play') d.plays++; statsDirty = true; }
+}
+const dayKeyNow = () => new Date().toISOString().slice(0, 10);
+function dayStat() { const k = dayKeyNow(); return remoteDays[k] || (remoteDays[k] = { req: 0, bytes: 0, logins: 0, plays: 0, v: [], cc: {} }); }
+function noteRemote(req, res) {
+  const ip = String(req.headers['cf-connecting-ip'] || ''), cc = String(req.headers['cf-ipcountry'] || '').slice(0, 2).toUpperCase();
+  const d = dayStat(), h = crypto.createHash('sha1').update(ip || 'x').digest('hex').slice(0, 8);
+  d.req++; if (!d.v.includes(h) && d.v.length < 500) { d.v.push(h); if (cc) d.cc[cc] = (d.cc[cc] || 0) + 1; }
+  const b0 = req.socket.bytesWritten;
+  res.on('close', () => { d.bytes += Math.max(0, req.socket.bytesWritten - b0); statsDirty = true; });
+  statsDirty = true;
+}
+setInterval(() => {
+  if (statsDirty) { statsDirty = false; for (const k of Object.keys(remoteDays)) if (Date.now() - new Date(k).getTime() > 120 * 864e5) delete remoteDays[k]; saveJson('remote-stats.json', remoteDays); }
+}, 30000).unref();
+const hoursOk = h => h && /^\d{2}:\d{2}$/.test(h.from) && /^\d{2}:\d{2}$/.test(h.to) ? { from: h.from, to: h.to } : null;
+function purgeGuests() {
+  const now = Date.now(), gs = (state.guests = state.guests || []), dead = gs.filter(g => g.exp <= now);
+  if (!dead.length) return;
+  for (const g of dead) { state.profiles = state.profiles.filter(p => p.id !== g.pid); delete state.data[g.pid]; for (const [t, pid] of tokens) if (pid === g.pid) tokens.delete(t); }
+  state.guests = gs.filter(g => g.exp > now);
+  saveJson('state.json', state);
+}
+setInterval(purgeGuests, 10 * 60e3).unref();
+const guestBase = () => (config.remote && config.remoteUrl ? config.remoteUrl : lanServer ? lanUrl() : '');
+const humanProfiles = () => state.profiles.filter(p => !p.guest);
+
 let nowCache = null;
 const API = {
   async defaultDir() { return getDirs()[0]; },
@@ -713,7 +747,39 @@ const API = {
     if (mine.length) saveJson('state.json', state);
     return mine.map(r => ({ title: r.title, filmId: r.filmId }));
   },
-  async stateGet() { adminId(); return { profiles: state.profiles.map(publicProfile), groups: state.groups || [] }; },
+  async journalPlay(pid, token, title) { needToken(pid, token); logEvent('play', pid, title); return true; },
+  async journal(token) { needAdmin(token); return journal.slice(-250).reverse(); },
+  async remoteStats(token) {
+    needAdmin(token);
+    const days = []; for (let i = 13; i >= 0; i--) { const k = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10), d = remoteDays[k]; days.push({ d: k, req: d ? d.req : 0, mb: d ? Math.round(d.bytes / 1048576) : 0, visitors: d ? d.v.length : 0, logins: d ? d.logins : 0, plays: d ? d.plays : 0 }); }
+    const cc = {}; for (const d of Object.values(remoteDays)) for (const [c, n] of Object.entries(d.cc || {})) cc[c] = (cc[c] || 0) + n;
+    const tot = Object.values(remoteDays).reduce((a, d) => ({ bytes: a.bytes + d.bytes, logins: a.logins + d.logins, plays: a.plays + d.plays }), { bytes: 0, logins: 0, plays: 0 });
+    return { days, countries: Object.entries(cc).sort((a, b) => b[1] - a[1]).slice(0, 8), totalMb: Math.round(tot.bytes / 1048576), logins: tot.logins, plays: tot.plays, last: journal.filter(e => e.via === 'remote' && e.k === 'login').slice(-8).reverse() };
+  },
+  async guestCreate(token, hours, label) {
+    needAdmin(token); purgeGuests();
+    const gs = (state.guests = state.guests || []); if (gs.length >= 10) throw new Error('10 liens invités maximum');
+    const h = Math.max(1, Math.min(72, Math.round(Number(hours) || 24)));
+    const code = crypto.randomBytes(9).toString('hex'), pid = 'g' + crypto.randomBytes(5).toString('hex');
+    state.profiles.push({ id: pid, name: String(label || 'Invité').trim().slice(0, 20) || 'Invité', color: 6, theme: 0, guest: true });
+    gs.push({ code, pid, exp: Date.now() + h * 3600e3, at: Date.now() });
+    saveJson('state.json', state); logEvent('guestnew', adminId(), 'lien ' + h + ' h');
+    return { code, url: guestBase() ? guestBase() + '/?invite=' + code : '', exp: gs[gs.length - 1].exp };
+  },
+  async guestList(token) { needAdmin(token); purgeGuests(); return (state.guests || []).map(g => ({ code: g.code, exp: g.exp, name: (state.profiles.find(p => p.id === g.pid) || {}).name || 'Invité', url: guestBase() ? guestBase() + '/?invite=' + g.code : '' })); },
+  async guestRevoke(token, code) {
+    needAdmin(token); const g = (state.guests || []).find(x => x.code === code); if (!g) return true;
+    g.exp = 0; purgeGuests(); logEvent('guestdel', adminId(), 'lien révoqué'); return true;
+  },
+  async guestJoin(code) {
+    purgeGuests();
+    const g = (state.guests || []).find(x => x.code === String(code || ''));
+    if (!g) throw new Error('lien expiré ou invalide');
+    const gp = state.profiles.find(p => p.id === g.pid); if (!gp) throw new Error('lien expiré ou invalide');
+    logEvent('guest', gp.id, 'a ouvert le lien invité');
+    return { profile: publicProfile(gp), token: grantToken(gp.id), exp: g.exp };
+  },
+  async stateGet() { purgeGuests(); adminId(); return { profiles: humanProfiles().map(publicProfile), groups: state.groups || [] }; },
   async groupSave(tok, g) {
     needAdmin(tok);
     state.groups = state.groups || [];
@@ -754,18 +820,20 @@ const API = {
   async unlockProfile(pid, pw) {
     const p = state.profiles.find(x => x.id === pid);
     if (!p) throw new Error('profil inconnu');
-    if (!p.pwHash) return grantToken(pid);
+    if (!p.pwHash) { logEvent('login', pid, p.guest ? 'invité' : ''); return grantToken(pid); }
     const a = attempts[pid] || (attempts[pid] = { n: 0, at: 0 });
     if (a.n >= 5 && Date.now() - a.at < 60e3) throw new Error('trop d’essais, attends une minute');
     if (Date.now() - a.at > 60e3) a.n = 0;
-    if (!checkPw(p, String(pw || ''))) { a.n++; a.at = Date.now(); throw new Error('mot de passe incorrect'); }
+    if (!checkPw(p, String(pw || ''))) { a.n++; a.at = Date.now(); logEvent('loginfail', pid, 'essai ' + a.n); throw new Error('mot de passe incorrect'); }
     a.n = 0;
+    logEvent('login', pid, '');
     return grantToken(pid);
   },
   async profileData(pid, token) { needToken(pid, token); return state.data[pid] || {}; },
   async profileSave(profile, token, password) {
     if (!profile || typeof profile !== 'object') throw new Error('bad');
     let p = state.profiles.find(x => x.id === profile.id);
+    const existed = !!p;
     if (p) needToken(p.id, token);
     else {
       if (state.profiles.length >= 60) throw new Error('60 profils maximum');
@@ -774,14 +842,19 @@ const API = {
     p.name = String(profile.name || '').trim().slice(0, 20) || 'Profil';
     p.color = Number(profile.color) || 0;
     p.theme = Number(profile.theme) || 0;
-    p.kid = !!profile.kid;
+    const adm = isAdminTok(token) && !!(state.profiles.find(x => x.id === adminId()) || {}).pwHash;
+    const kidLocked = existed && (p.kid || p.kidHours || p.kidLimit);
+    if (!kidLocked || adm) p.kid = !!profile.kid;
+    if (adm && p.kid) { p.kidHours = hoursOk(profile.kidHours); p.kidLimit = Math.max(0, Math.min(600, Math.round(Number(profile.kidLimit) || 0))); }
+    if (!p.kid) { delete p.kidHours; delete p.kidLimit; }
     if (profile.group !== undefined && isAdminTok(token)) p.group = (state.groups || []).some(g => g.id === profile.group) ? profile.group : '';
     if (typeof profile.avatar === 'string') p.avatar = profile.avatar.startsWith('data:image/') && profile.avatar.length < 300000 ? profile.avatar : '';
     if (password !== undefined && password !== null && !(isAdminTok(token) && tokens.get(token) !== p.id && p.pwHash)) {
-      if (password === '') { delete p.pwHash; delete p.pwSalt; }
+      if (password === '') { delete p.pwHash; delete p.pwSalt; delete p.pin; }
       else { if (String(password).length < 4) throw new Error('4 caractères minimum'); setPw(p, String(password)); }
     }
     saveJson('state.json', state);
+    logEvent(existed ? 'profile' : 'profilenew', p.id, existed ? 'modifié' : 'créé');
     return { profile: publicProfile(p), token: tokens.get(token) === p.id || !isAdminTok(token) ? grantToken(p.id) : token };
   },
   async profileDelete(pid, token) {
@@ -803,7 +876,7 @@ const API = {
   },
   async reviews(key) {
     const out = [];
-    for (const p of state.profiles) {
+    for (const p of humanProfiles()) {
       const d = state.data[p.id] || {};
       const r = (d.ratings || {})[key], t = (d.reviews || {})[key];
       if (r || t) out.push({ pid: p.id, name: p.name, color: p.color || 0, avatar: p.avatar || '', rating: r || 0, text: t || '', at: (d.reviewAt || {})[key] || 0 });
@@ -812,7 +885,7 @@ const API = {
   },
   async ratingStats() {
     const acc = {};
-    for (const p of state.profiles) for (const [k, v] of Object.entries((state.data[p.id] || {}).ratings || {})) { if (!v) continue; const a = acc[k] || (acc[k] = { sum: 0, n: 0 }); a.sum += v; a.n++; }
+    for (const p of humanProfiles()) for (const [k, v] of Object.entries((state.data[p.id] || {}).ratings || {})) { if (!v) continue; const a = acc[k] || (acc[k] = { sum: 0, n: 0 }); a.sum += v; a.n++; }
     return Object.fromEntries(Object.entries(acc).map(([k, a]) => [k, { avg: Math.round(a.sum / a.n * 10) / 10, n: a.n }]));
   },
   async nowPlaying() {
@@ -937,7 +1010,7 @@ ipcMain.handle('backup-import', async () => {
   if (r.canceled) return false;
   const b = JSON.parse(await fsp.readFile(r.filePaths[0], 'utf8'));
   if (!b || b.blush !== 1 || !b.state) throw new Error('fichier invalide');
-  state = { profiles: (b.state.profiles || []).filter(p => p && p.id), data: b.state.data || {}, groups: b.state.groups || [], adminId: b.state.adminId || '', requests: b.state.requests || [] };
+  state = { profiles: (b.state.profiles || []).filter(p => p && p.id && !p.guest), data: b.state.data || {}, groups: b.state.groups || [], adminId: b.state.adminId || '', requests: b.state.requests || [] };
   if (b.config) { for (const k of ['dirs', 'overrides', 'showOverrides']) if (b.config[k]) config[k] = b.config[k]; saveJson('config.json', config); }
   saveJson('state.json', state);
   return true;
@@ -1254,6 +1327,9 @@ function lanHandler(req, res) {
   // Requests arriving through the tunnel come from localhost and carry the Cloudflare Access token: anything else from localhost is refused
   const ok = local ? (config.remote && !!req.headers['cf-access-jwt-assertion']) : (config.lan || (castState.allowed.has(from) && u.pathname.startsWith('/media/')));
   if (!ok) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(local ? 'Accès refusé : configure Cloudflare Access sur ce domaine.' : 'Accès refusé'); }
+  const viaRemote = local && config.remote;
+  const cctx = { via: viaRemote ? 'remote' : 'lan', ip: viaRemote ? String(req.headers['cf-connecting-ip'] || '') : from, cc: viaRemote ? String(req.headers['cf-ipcountry'] || '').slice(0, 2).toUpperCase() : '' };
+  if (viaRemote && !String(u.pathname).startsWith('/api/events')) noteRemote(req, res);
   (async () => {
     if (u.pathname === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
@@ -1262,6 +1338,11 @@ function lanHandler(req, res) {
       hubClients.add(c);
       req.on('close', () => hubClients.delete(c));
       return;
+    }
+    if (u.pathname === '/media/speed') {
+      const n = Math.max(1000, Math.min(2e6, parseInt(q.get('bytes'), 10) || 4e5));
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': n, 'Cache-Control': 'no-store' });
+      return res.end(crypto.randomBytes(n));
     }
     if (u.pathname === '/media/subs') {
       if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }); return res.end(); }
@@ -1273,10 +1354,10 @@ function lanHandler(req, res) {
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
       const args = q.get('args') ? JSON.parse(q.get('args')) : [];
-      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'accent', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer', 'requestList', 'requestAdd', 'requestSet', 'requestDelete', 'requestAck', 'tmdbSearch', 'subSearch'];
+      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'accent', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer', 'requestList', 'requestAdd', 'requestSet', 'requestDelete', 'requestAck', 'tmdbSearch', 'subSearch', 'journalPlay', 'guestJoin'];
       if (!open.includes(name)) return sendJson(res, 403, { error: 'forbidden' });
       if (name === 'stopStreams') return sendJson(res, 200, true);
-      try { sendJson(res, 200, await API[name](...args)); } catch (e) { sendJson(res, 500, { error: e.message }); }
+      try { ctx = cctx; const pr = API[name](...args); ctx = null; sendJson(res, 200, await pr); } catch (e) { ctx = null; sendJson(res, 500, { error: e.message }); }
       return;
     }
     let rel = u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname.slice(1));
@@ -1404,6 +1485,9 @@ app.whenReady().then(async () => {
   currentDirs = getDirs().slice();
   shows = loadJson('shows.json', {});
   state = loadJson('state.json', { profiles: [], data: {} });
+  journal = loadJson('journal.json', []);
+  remoteDays = loadJson('remote-stats.json', {});
+  purgeGuests();
   protocol.handle('media', protocolHandler);
   // YouTube embeds (trailers) need a web referrer
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://www.youtube-nocookie.com/*', 'https://www.youtube.com/*'] }, (d, cb) => { d.requestHeaders.Referer = 'https://blush.app/'; cb({ requestHeaders: d.requestHeaders }); });

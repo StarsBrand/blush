@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {
@@ -62,5 +62,5 @@
     "castv2-client": "^1.2.0",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Mises à jour automatiques : à partir de cette version, Blush se met à jour toute seule."
+  "releaseNotes": "Chromecast : bouton Diffuser dans le lecteur. Choix de la langue (VF/VO) directement dans la fiche du film."
 }

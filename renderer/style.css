@@ -411,3 +411,29 @@ body.tv .btn{height:52px;font-size:18px;padding:0 26px}
 .rtx{margin-top:4px!important;color:#eadde4;white-space:pre-wrap;overflow-wrap:anywhere}
 .myrev .lk,.myrev .kd,.rev .lk,.rev .kd{display:none}
 .acts.tools{margin-top:18px}
+
+/* profile groups */
+#whoGrid{display:grid;gap:26px;max-height:62vh;overflow:auto;padding:6px 10px}
+.who-in{width:min(1000px,100%)}
+.wgroup h3{font:600 18px Sora,sans-serif;color:var(--mute);margin:0 0 14px;display:flex;align-items:center;justify-content:center;gap:10px}
+.wgroup.over{outline:2px dashed var(--pink);outline-offset:6px;border-radius:16px}
+.wgroup .who-grid{margin-bottom:0}
+.who-grid button[draggable=true]{cursor:grab}
+.who-tools{display:grid;justify-items:center;gap:8px;margin:-14px 0 22px}
+.who-q{max-width:320px}
+.who-new{width:min(480px,100%)}
+.gbtn{background:#ffffff14;border:0;border-radius:12px;padding:4px 10px;font:500 13px Inter,sans-serif;color:var(--ink)}
+.gbtn:hover{background:#ffffff26}
+.gname{height:34px!important;max-width:220px}
+.pn{display:flex;align-items:center;gap:6px}
+.adm{font-style:normal;font-size:11px;font-weight:700;background:var(--pink);color:#1a0610;padding:1px 6px;border-radius:6px}
+.drop{border:1px dashed var(--line);border-radius:12px;padding:20px 26px}
+#profAdmin{margin-top:6px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#0e0a0d}
+#profAdmin label{margin-top:0}
+#profAdmin select{margin-bottom:8px}
+.who{overflow:auto;place-items:start center}
+.who-in{padding:7vh 0 40px}
+#whoGrid{max-height:none;overflow:visible;padding:6px 10px}
+#whoGrid:has(.wgroup h3) .who-grid .avatar{width:96px;height:96px;border-radius:18px;font-size:40px}
+#whoGrid:has(.wgroup h3) .who-grid{gap:20px}
+.who h2{margin-bottom:26px}

@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {
@@ -64,5 +64,5 @@
     "multicast-dns": "^7.2.5",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Avis partagés : chaque profil peut noter un film ou une série en 5 étoiles et publier son avis. La fiche affiche la note moyenne et les avis de tout le monde, et les vignettes montrent la note de la communauté."
+  "releaseNotes": "Groupes de profils : le compte admin (protégé par mot de passe) crée des groupes comme Famille ou Amis et y range les profils par glisser-déposer. Il peut aussi retirer le mot de passe d’un profil oublié, supprimer un profil ou passer l’admin à quelqu’un d’autre. Jusqu’à 60 profils, avec une recherche quand il y en a beaucoup."
 }

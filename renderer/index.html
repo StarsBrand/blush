@@ -90,7 +90,8 @@
 <div class="who" id="who" hidden>
   <div class="who-in">
     <h2 id="whoTitle">Qui regarde ?</h2>
-    <div class="who-grid" id="whoGrid"></div>
+    <div class="who-tools" id="whoTools"></div>
+    <div id="whoGrid"></div>
     <button class="btn sec" id="whoManage">Gérer les profils</button>
   </div>
 </div>
@@ -110,6 +111,11 @@
     <input id="profPw" class="field" type="password" autocomplete="new-password" placeholder="Laisser vide pour ne rien changer">
     <div class="toggle-row" id="pwOffRow" hidden><button class="switch" id="pwOff" role="switch" aria-checked="false"><i></i></button><span>Retirer le mot de passe</span></div>
     <div class="toggle-row"><button class="switch" id="profKid" role="switch" aria-checked="false"><i></i></button><span>Profil enfant (films tous publics et jusqu’à 10 ans)</span></div>
+    <div id="profAdmin" hidden>
+      <label for="profGroup">Groupe</label>
+      <select id="profGroup" class="field"></select>
+      <div class="acts"><button class="btn sec sm" id="admPw">Retirer son mot de passe</button><button class="btn sec sm" id="admMake">Faire de ce profil l’admin</button></div>
+    </div>
     <p class="err" id="profErr" hidden></p>
     <div class="acts"><button class="btn pri" id="profSave">Enregistrer</button><button class="btn sec" id="profDel" hidden>Supprimer</button></div>
   </div>

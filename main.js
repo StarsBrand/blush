@@ -529,14 +529,21 @@ let state = { profiles: [], data: {} };
 // ---------- profiles with optional password ----------
 const tokens = new Map(); // token -> profile id
 const attempts = {};
-function publicProfile(p) { return { id: p.id, name: p.name, color: p.color || 0, theme: p.theme || 0, kid: !!p.kid, avatar: p.avatar || '', locked: !!p.pwHash }; }
+function publicProfile(p) { return { id: p.id, name: p.name, color: p.color || 0, theme: p.theme || 0, kid: !!p.kid, avatar: p.avatar || '', locked: !!p.pwHash, group: p.group || '', admin: p.id === adminId() }; }
+function adminId() { if (!state.adminId || !state.profiles.some(p => p.id === state.adminId)) state.adminId = state.profiles[0] ? state.profiles[0].id : ''; return state.adminId; }
+const isAdminTok = tok => !!tok && tokens.get(tok) === adminId();
+function needAdmin(tok) {
+  const a = state.profiles.find(p => p.id === adminId());
+  if (!a || !isAdminTok(tok)) throw new Error('réservé au compte admin');
+  if (!a.pwHash) throw new Error('mets d\u2019abord un mot de passe sur le profil admin');
+}
 function setPw(p, pw) { p.pwSalt = crypto.randomBytes(16).toString('hex'); p.pwHash = crypto.scryptSync(pw, p.pwSalt, 32).toString('hex'); }
 function checkPw(p, pw) { const h = crypto.scryptSync(pw, p.pwSalt, 32); return crypto.timingSafeEqual(h, Buffer.from(p.pwHash, 'hex')); }
 function grantToken(pid) { const t = crypto.randomBytes(24).toString('hex'); tokens.set(t, pid); return t; }
 function needToken(pid, token) {
   const p = state.profiles.find(x => x.id === pid);
   if (!p) throw new Error('profil inconnu');
-  if (p.pwHash && tokens.get(token) !== pid) throw new Error('profil verrouillé');
+  if (p.pwHash && tokens.get(token) !== pid && !(isAdminTok(token) && state.profiles.find(x => x.id === adminId()).pwHash)) throw new Error('profil verrouillé');
 }
 
 let nowCache = null;
@@ -557,7 +564,44 @@ const API = {
       return { ok: true, films: list, dirs, errors: list.errors, metas: Object.fromEntries(list.map(f => [f.path, metas[keyOf(f.path)] || null])), shows: Object.fromEntries(showKeys.map(k => [k, shows[k] || null])) };
     } catch (e) { return { ok: false, error: e.code || e.message }; }
   },
-  async stateGet() { return { profiles: state.profiles.map(publicProfile) }; },
+  async stateGet() { adminId(); return { profiles: state.profiles.map(publicProfile), groups: state.groups || [] }; },
+  async groupSave(tok, g) {
+    needAdmin(tok);
+    state.groups = state.groups || [];
+    const name = String((g && g.name) || '').trim().slice(0, 30) || 'Groupe';
+    let x = g && g.id && state.groups.find(y => y.id === g.id);
+    if (x) x.name = name; else { if (state.groups.length >= 30) throw new Error('30 groupes maximum'); x = { id: 'g' + crypto.randomBytes(5).toString('hex'), name }; state.groups.push(x); }
+    saveJson('state.json', state); return state.groups;
+  },
+  async groupDelete(tok, id) {
+    needAdmin(tok);
+    state.groups = (state.groups || []).filter(g => g.id !== id);
+    for (const p of state.profiles) if (p.group === id) p.group = '';
+    saveJson('state.json', state); return state.groups;
+  },
+  async groupOrder(tok, ids) {
+    needAdmin(tok);
+    const by = Object.fromEntries((state.groups || []).map(g => [g.id, g]));
+    state.groups = ids.map(i => by[i]).filter(Boolean).concat((state.groups || []).filter(g => !ids.includes(g.id)));
+    saveJson('state.json', state); return state.groups;
+  },
+  async profileMove(tok, pid, gid) {
+    needAdmin(tok);
+    const p = state.profiles.find(x => x.id === pid); if (!p) throw new Error('profil inconnu');
+    p.group = (state.groups || []).some(g => g.id === gid) ? gid : '';
+    saveJson('state.json', state); return true;
+  },
+  async adminClearPassword(tok, pid) {
+    needAdmin(tok);
+    const p = state.profiles.find(x => x.id === pid); if (!p) throw new Error('profil inconnu');
+    if (p.id === adminId()) throw new Error('impossible sur le profil admin');
+    delete p.pwHash; delete p.pwSalt; saveJson('state.json', state); return true;
+  },
+  async adminTransfer(tok, pid) {
+    needAdmin(tok);
+    if (!state.profiles.some(x => x.id === pid)) throw new Error('profil inconnu');
+    state.adminId = pid; saveJson('state.json', state); return true;
+  },
   async unlockProfile(pid, pw) {
     const p = state.profiles.find(x => x.id === pid);
     if (!p) throw new Error('profil inconnu');
@@ -575,24 +619,26 @@ const API = {
     let p = state.profiles.find(x => x.id === profile.id);
     if (p) needToken(p.id, token);
     else {
-      if (state.profiles.length >= 8) throw new Error('8 profils maximum');
+      if (state.profiles.length >= 60) throw new Error('60 profils maximum');
       p = { id: 'p' + crypto.randomBytes(6).toString('hex') }; state.profiles.push(p);
     }
     p.name = String(profile.name || '').trim().slice(0, 20) || 'Profil';
     p.color = Number(profile.color) || 0;
     p.theme = Number(profile.theme) || 0;
     p.kid = !!profile.kid;
+    if (profile.group !== undefined && isAdminTok(token)) p.group = (state.groups || []).some(g => g.id === profile.group) ? profile.group : '';
     if (typeof profile.avatar === 'string') p.avatar = profile.avatar.startsWith('data:image/') && profile.avatar.length < 300000 ? profile.avatar : '';
-    if (password !== undefined && password !== null) {
+    if (password !== undefined && password !== null && !(isAdminTok(token) && tokens.get(token) !== p.id && p.pwHash)) {
       if (password === '') { delete p.pwHash; delete p.pwSalt; }
       else { if (String(password).length < 4) throw new Error('4 caractères minimum'); setPw(p, String(password)); }
     }
     saveJson('state.json', state);
-    return { profile: publicProfile(p), token: grantToken(p.id) };
+    return { profile: publicProfile(p), token: tokens.get(token) === p.id || !isAdminTok(token) ? grantToken(p.id) : token };
   },
   async profileDelete(pid, token) {
     needToken(pid, token);
     if (state.profiles.length < 2) throw new Error('il faut garder un profil');
+    if (pid === adminId()) throw new Error('le profil admin ne peut pas être supprimé (transfère d\u2019abord l\u2019admin)');
     state.profiles = state.profiles.filter(p => p.id !== pid); delete state.data[pid];
     saveJson('state.json', state); return true;
   },
@@ -731,7 +777,7 @@ ipcMain.handle('backup-import', async () => {
   if (r.canceled) return false;
   const b = JSON.parse(await fsp.readFile(r.filePaths[0], 'utf8'));
   if (!b || b.blush !== 1 || !b.state) throw new Error('fichier invalide');
-  state = { profiles: (b.state.profiles || []).filter(p => p && p.id), data: b.state.data || {} };
+  state = { profiles: (b.state.profiles || []).filter(p => p && p.id), data: b.state.data || {}, groups: b.state.groups || [], adminId: b.state.adminId || '' };
   if (b.config) { for (const k of ['dirs', 'overrides', 'showOverrides']) if (b.config[k]) config[k] = b.config[k]; saveJson('config.json', config); }
   saveJson('state.json', state);
   return true;
@@ -1067,7 +1113,7 @@ function lanHandler(req, res) {
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
       const args = q.get('args') ? JSON.parse(q.get('args')) : [];
-      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'hubSend', 'reviews', 'ratingStats'];
+      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer'];
       if (!open.includes(name)) return sendJson(res, 403, { error: 'forbidden' });
       if (name === 'stopStreams') return sendJson(res, 200, true);
       try { sendJson(res, 200, await API[name](...args)); } catch (e) { sendJson(res, 500, { error: e.message }); }

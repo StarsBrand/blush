@@ -19,7 +19,7 @@ const api = desk || (isWeb ? {
   keyframe: (p, t) => call('keyframe', p, t), subs: (p, s) => call('subs', p, s), stopStreams: async () => true, on() {},
   stateGet: () => call('stateGet'), unlockProfile: (id, pw) => call('unlockProfile', id, pw), profileData: (id, t) => call('profileData', id, t),
   profileSave: (p, t, pw) => call('profileSave', p, t, pw), profileDelete: (id, t) => call('profileDelete', id, t),
-  statePatch: (id, t, k, v) => call('statePatch', id, t, k, v), nowPlaying: () => call('nowPlaying'), reviews: k => call('reviews', k), ratingStats: () => call('ratingStats'), sprite: p => call('sprite', p),
+  statePatch: (id, t, k, v) => call('statePatch', id, t, k, v), nowPlaying: () => call('nowPlaying'), reviews: k => call('reviews', k), ratingStats: () => call('ratingStats'), groupSave: (t, g) => call('groupSave', t, g), groupDelete: (t, id) => call('groupDelete', t, id), profileMove: (t, p, g) => call('profileMove', t, p, g), adminClearPassword: (t, p) => call('adminClearPassword', t, p), adminTransfer: (t, p) => call('adminTransfer', t, p), sprite: p => call('sprite', p),
   hubSend: (t, d) => call('hubSend', t, d, CID)
 } : null);
 const URLS = {
@@ -1306,34 +1306,68 @@ function avatarHtml(p, cls) {
   const s = SWATCH[(p.color || 0) % SWATCH.length];
   return '<span class="avatar ' + (cls || '') + '" style="--c1:' + s[0] + ';--c2:' + s[1] + (p.avatar ? ';background-image:url(' + esc(p.avatar) + ')' : '') + '">' + (p.avatar ? '' : esc((p.name || '?').charAt(0).toUpperCase())) + (p.locked ? '<span class="lk">' + ICON.lock + '</span>' : '') + (p.kid ? '<span class="kd">Enfant</span>' : '') + '</span>';
 }
-let manage = false, editing = null, edit = {};
-async function refreshProfiles() { try { profiles = (await api.stateGet()).profiles || []; } catch (e) {} }
+let manage = false, editing = null, edit = {}, groups = [], adminTok = '', whoQ = '';
+async function refreshProfiles() { try { const r = await api.stateGet(); profiles = r.profiles || []; groups = r.groups || []; } catch (e) {} }
+const adminP = () => profiles.find(p => p.admin);
+const isAdmin = () => !!(me && me.admin);
+function tile(p) { return '<button data-prof="' + esc(p.id) + '"' + (manage ? ' draggable="true"' : '') + '>' + avatarHtml(p) + '<span class="pn">' + esc(p.name) + (p.admin ? ' <i class="adm">Admin</i>' : '') + '</span></button>'; }
 function showWho() {
   closePlayer(); closeAll();
   // leaving a locked profile locks it again
   for (const p of profiles) if (p.locked) delete tokens[p.id];
   if (!desk) store.set('tokens', tokens);
+  if (!manage) adminTok = '';
   if (!profiles.length) return editProfile(null);
   const who = $('#who');
   who.classList.toggle('manage', manage);
-  $('#whoTitle').textContent = manage ? 'Gérer les profils' : 'Qui regarde ?';
+  $('#whoTitle').textContent = manage ? 'Ranger les profils' : 'Qui regarde ?';
   $('#whoManage').textContent = manage ? 'Terminé' : 'Gérer les profils';
-  $('#whoGrid').innerHTML = profiles.map(p => '<button data-prof="' + esc(p.id) + '">' + avatarHtml(p) + esc(p.name) + '</button>').join('') +
-    (profiles.length < 8 ? '<button data-prof="new"><span class="avatar add">' + ICON.plus + '</span>Ajouter</button>' : '');
+  const q = noAcc(whoQ);
+  const list = profiles.filter(p => !q || noAcc(p.name).includes(q));
+  $('#whoTools').innerHTML = (profiles.length > 10 || whoQ ? '<input class="field who-q" id="whoQ" type="search" placeholder="Chercher un profil" value="' + esc(whoQ) + '">' : '') +
+    (manage ? '<div class="pickrow mini who-new"><input class="field" id="newGroup" placeholder="Nouveau groupe (Famille, Amis…)" maxlength="30"><button class="btn pri" id="addGroup">Créer le groupe</button></div><p class="psub">Glisse un profil sur un groupe pour le ranger. Clique sur un profil pour le modifier.</p>' : '');
+  const sections = [...groups.map(g => ({ id: g.id, name: g.name })), { id: '', name: groups.length ? 'Sans groupe' : '' }];
+  $('#whoGrid').innerHTML = sections.map(sec => {
+    const ps = list.filter(p => (p.group || '') === sec.id && (sec.id === '' || groups.some(g => g.id === sec.id)) || (sec.id === '' && p.group && !groups.some(g => g.id === p.group)));
+    if (!ps.length && !manage && !(sec.id === '' && !q)) return '';
+    return '<section class="wgroup" data-gid="' + esc(sec.id) + '">' + (sec.name ? '<h3>' + esc(sec.name) + (manage && sec.id ? ' <button class="gbtn" data-grename="' + esc(sec.id) + '">Renommer</button><button class="gbtn" data-gdel="' + esc(sec.id) + '">Supprimer</button>' : '') + '</h3>' : '') +
+      '<div class="who-grid">' + ps.map(tile).join('') + (sec.id === '' && !q && profiles.length < 60 ? '<button data-prof="new"><span class="avatar add">' + ICON.plus + '</span><span class="pn">Ajouter</span></button>' : '') + (manage && !ps.length && sec.id ? '<p class="psub drop">Glisse des profils ici</p>' : '') + '</div></section>';
+  }).join('');
   who.hidden = false;
-  setTimeout(() => { const b = $('#whoGrid button'); if (b) b.focus(); }, 50);
+  const wq = $('#whoQ'); if (wq) { wq.oninput = () => { whoQ = wq.value; showWho(); const n = $('#whoQ'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }; }
+  if ($('#addGroup')) $('#addGroup').onclick = async () => { const n = $('#newGroup').value.trim(); if (!n) return; try { groups = await api.groupSave(adminTok, { name: n }); showWho(); } catch (e) { toast(cleanErr(e)); } };
+  if (!wq) setTimeout(() => { const b = $('#whoGrid [data-prof]'); if (b) b.focus(); }, 50);
 }
+const cleanErr = e => String(e && e.message || e).replace(/^.*Error: /, '');
+// drag and drop profiles between groups (admin)
+$('#whoGrid').addEventListener('dragstart', e => { const b = e.target.closest('[data-prof]'); if (b && manage) { e.dataTransfer.setData('text/plain', b.dataset.prof); e.dataTransfer.effectAllowed = 'move'; } });
+$('#whoGrid').addEventListener('dragover', e => { const s = e.target.closest('.wgroup'); if (s && manage) { e.preventDefault(); $$('.wgroup.over').forEach(x => x.classList.remove('over')); s.classList.add('over'); } });
+$('#whoGrid').addEventListener('dragleave', e => { const s = e.target.closest('.wgroup'); if (s && !s.contains(e.relatedTarget)) s.classList.remove('over'); });
+$('#whoGrid').addEventListener('drop', async e => {
+  const s = e.target.closest('.wgroup'); if (!s || !manage) return;
+  e.preventDefault(); s.classList.remove('over');
+  const pid = e.dataTransfer.getData('text/plain');
+  try { await api.profileMove(adminTok, pid, s.dataset.gid); await refreshProfiles(); showWho(); } catch (err) { toast(cleanErr(err)); }
+});
 function editProfile(p) {
   editing = p;
-  edit = { color: p ? p.color : profiles.length % SWATCH.length, theme: p ? p.theme : 0, avatar: p ? p.avatar : '', kid: p ? p.kid : false, pwOff: false };
+  const asAdmin = manage && !!adminTok && p && tokens[p.id] !== adminTok;
+  edit = { color: p ? p.color : profiles.length % SWATCH.length, theme: p ? p.theme : 0, avatar: p ? p.avatar : '', kid: p ? p.kid : false, pwOff: false, group: p ? p.group || '' : '' };
   $('#profTitle').textContent = p ? 'Modifier le profil' : (profiles.length ? 'Nouveau profil' : 'Bienvenue sur Blush, crée ton profil');
   $('#profName').value = p ? p.name : '';
   $('#profPw').value = '';
-  $('#profPw').placeholder = p && p.locked ? 'Nouveau mot de passe (vide = inchangé)' : 'Optionnel : protège ce profil';
-  $('#pwOffRow').hidden = !(p && p.locked);
-  $('#profDel').hidden = !p || profiles.length < 2;
+  const otherLocked = asAdmin && p.locked && !p.admin;
+  $('#profPw').hidden = otherLocked; $('label[for="profPw"]').hidden = otherLocked;
+  $('#profPw').placeholder = p && p.locked ? 'Nouveau mot de passe (vide = inchangé)' : (p && p.admin ? 'Conseillé : protège ton compte admin' : 'Optionnel : protège ce profil');
+  $('#pwOffRow').hidden = !(p && p.locked) || otherLocked || (p && p.admin);
+  $('#profDel').hidden = !p || profiles.length < 2 || p.admin;
   $('#profClose').hidden = !profiles.length;
   $('#profErr').hidden = true;
+  $('#profAdmin').hidden = !(manage && adminTok && p);
+  if (!$('#profAdmin').hidden) {
+    $('#profGroup').innerHTML = '<option value="">Sans groupe</option>' + groups.map(g => '<option value="' + esc(g.id) + '"' + (g.id === edit.group ? ' selected' : '') + '>' + esc(g.name) + '</option>').join('');
+    $('#admPw').hidden = !p.locked || p.admin; $('#admMake').hidden = p.admin;
+  }
   paintEdit();
   $('#profEdit').classList.add('on');
   setTimeout(() => $('#profName').focus(), 50);
@@ -1367,36 +1401,72 @@ $('#profFile').onchange = e => {
   img.onerror = () => toast('Image illisible');
   img.src = URL.createObjectURL(file);
 };
+const editTok = () => editing ? (manage && adminTok ? adminTok : tokens[editing.id] || (me && me.id === editing.id ? token : '')) : '';
 $('#profSave').onclick = async () => {
   const name = $('#profName').value.trim();
   if (!name) { $('#profName').focus(); return; }
-  const pw = edit.pwOff ? '' : ($('#profPw').value || null);
-  const tok = editing ? tokens[editing.id] || (me && me.id === editing.id ? token : '') : '';
+  const pw = edit.pwOff ? '' : ($('#profPw').hidden ? null : ($('#profPw').value || null));
   try {
     const first = !profiles.length;
-    const r = await api.profileSave({ id: editing ? editing.id : undefined, name, color: edit.color, theme: edit.theme, avatar: edit.avatar, kid: edit.kid }, tok, pw);
-    tokens[r.profile.id] = r.token; store.set('tokens', desk ? {} : tokens);
+    const body = { id: editing ? editing.id : undefined, name, color: edit.color, theme: edit.theme, avatar: edit.avatar, kid: edit.kid };
+    if (!$('#profAdmin').hidden) body.group = $('#profGroup').value;
+    const r = await api.profileSave(body, editTok(), pw);
+    if (!(manage && adminTok && editing && editing.id !== adminP().id)) { tokens[r.profile.id] = r.token; if (!desk) store.set('tokens', tokens); }
+    if (editing && editing.admin && r.token) adminTok = adminTok || '';
     await refreshProfiles();
     $('#profEdit').classList.remove('on');
     if (first) { await migrateV2(r.profile.id, r.token); return selectProfile(r.profile.id, r.token); }
     if (me && me.id === r.profile.id) { me = profiles.find(p => p.id === me.id); paintMe(); applyTheme(me.theme); }
     else if (me) applyTheme(me.theme);
-    showWho();
-  } catch (e) { $('#profErr').textContent = e.message.replace(/^.*Error: /, ''); $('#profErr').hidden = false; }
+    if (!$('#who').hidden || manage) showWho();
+  } catch (e) { $('#profErr').textContent = cleanErr(e); $('#profErr').hidden = false; }
 };
 $('#profDel').onclick = async () => {
   if (!editing || profiles.length < 2) return;
+  if ($('#profDel').dataset.sure !== '1') { $('#profDel').dataset.sure = '1'; $('#profDel').textContent = 'Confirmer la suppression'; setTimeout(() => { $('#profDel').dataset.sure = ''; $('#profDel').textContent = 'Supprimer'; }, 4000); return; }
   try {
-    await api.profileDelete(editing.id, tokens[editing.id] || '');
+    await api.profileDelete(editing.id, editTok());
     if (me && me.id === editing.id) me = null;
     await refreshProfiles();
     $('#profEdit').classList.remove('on');
     showWho();
-  } catch (e) { $('#profErr').textContent = e.message.replace(/^.*Error: /, ''); $('#profErr').hidden = false; }
+  } catch (e) { $('#profErr').textContent = cleanErr(e); $('#profErr').hidden = false; }
+};
+$('#admPw').onclick = async () => { try { await api.adminClearPassword(adminTok, editing.id); toast('Mot de passe retiré'); await refreshProfiles(); $('#profEdit').classList.remove('on'); showWho(); } catch (e) { $('#profErr').textContent = cleanErr(e); $('#profErr').hidden = false; } };
+$('#admMake').onclick = async () => {
+  if ($('#admMake').dataset.sure !== '1') { $('#admMake').dataset.sure = '1'; $('#admMake').textContent = 'Confirmer : tu ne seras plus admin'; return; }
+  try { await api.adminTransfer(adminTok, editing.id); adminTok = ''; manage = false; toast(editing.name + ' est maintenant admin'); await refreshProfiles(); $('#profEdit').classList.remove('on'); showWho(); } catch (e) { $('#profErr').textContent = cleanErr(e); $('#profErr').hidden = false; }
 };
 $('#profClose').onclick = () => { $('#profEdit').classList.remove('on'); if (me) applyTheme(me.theme); };
 $('#profName').onkeydown = e => { if (e.key === 'Enter') $('#profSave').click(); };
-$('#whoManage').onclick = () => { manage = !manage; showWho(); };
+$('#whoManage').onclick = async () => {
+  if (manage) { manage = false; adminTok = ''; return showWho(); }
+  await refreshProfiles();
+  const a = adminP();
+  if (!a) return;
+  if (!a.locked) {
+    // the admin needs a password before managing everyone
+    toast('Ajoute d’abord un mot de passe à ton profil admin');
+    const t = await api.unlockProfile(a.id, '').catch(() => '');
+    tokens[a.id] = t; manage = false; editProfile(a);
+    $('#profPw').focus();
+    return;
+  }
+  askPassword(a, t => { adminTok = t; manage = true; showWho(); });
+};
+$('#whoGrid').addEventListener('click', async e => {
+  const gr = e.target.closest('[data-grename]'), gd = e.target.closest('[data-gdel]');
+  if (gr) { const g = groups.find(x => x.id === gr.dataset.grename); const h = gr.closest('h3'); h.innerHTML = '<input class="field gname" value="' + esc(g.name) + '" maxlength="30"><button class="gbtn" id="gok">OK</button>'; h.querySelector('input').focus(); $('#gok').onclick = async () => { try { groups = await api.groupSave(adminTok, { id: g.id, name: h.querySelector('input').value }); showWho(); } catch (err) { toast(cleanErr(err)); } }; return; }
+  if (gd) { if (gd.dataset.sure !== '1') { gd.dataset.sure = '1'; gd.textContent = 'Confirmer'; return; } try { groups = await api.groupDelete(adminTok, gd.dataset.gdel); await refreshProfiles(); showWho(); } catch (err) { toast(cleanErr(err)); } return; }
+  const b = e.target.closest('[data-prof]'); if (!b) return;
+  if (b.dataset.prof === 'new') return editProfile(null);
+  const p = profiles.find(x => x.id === b.dataset.prof);
+  if (manage) return editProfile(p);
+  const go = t => selectProfile(p.id, t);
+  if (p.locked && !tokens[p.id]) askPassword(p, go);
+  else if (p.locked) api.profileData(p.id, tokens[p.id]).then(() => go(tokens[p.id])).catch(() => { delete tokens[p.id]; askPassword(p, go); });
+  else api.unlockProfile(p.id, '').then(t => { tokens[p.id] = t; go(t); });
+});
 let lockFor = null, lockThen = null;
 function askPassword(p, then) {
   lockFor = p; lockThen = then;
@@ -1412,19 +1482,10 @@ $('#lockGo').onclick = async () => {
     tokens[lockFor.id] = t; if (!desk) store.set('tokens', tokens);
     $('#lock').classList.remove('on');
     lockThen(t);
-  } catch (e) { $('#lockErr').textContent = e.message.replace(/^.*Error: /, ''); $('#lockErr').hidden = false; $('#lockPw').select(); }
+  } catch (e) { $('#lockErr').textContent = cleanErr(e); $('#lockErr').hidden = false; $('#lockPw').select(); }
 };
 $('#lockPw').onkeydown = e => { if (e.key === 'Enter') $('#lockGo').click(); };
 $('#lockClose').onclick = () => $('#lock').classList.remove('on');
-$('#whoGrid').addEventListener('click', e => {
-  const b = e.target.closest('[data-prof]'); if (!b) return;
-  if (b.dataset.prof === 'new') return editProfile(null);
-  const p = profiles.find(x => x.id === b.dataset.prof);
-  const go = t => manage ? editProfile(p) : selectProfile(p.id, t);
-  if (p.locked && !tokens[p.id]) askPassword(p, go);
-  else if (p.locked) api.profileData(p.id, tokens[p.id]).then(() => go(tokens[p.id])).catch(() => { delete tokens[p.id]; askPassword(p, go); });
-  else api.unlockProfile(p.id, '').then(t => { tokens[p.id] = t; go(t); });
-});
 function applyTheme(i) {
   const t = THEMES[i || 0] || THEMES[0];
   document.documentElement.style.setProperty('--pink', t.pink);

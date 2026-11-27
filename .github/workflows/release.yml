@@ -1,0 +1,46 @@
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Version from tag
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Install
+        run: |
+          npm ci
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+      - name: TMDB key
+        env:
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
+        run: |
+          test -n "$TMDB_TOKEN" || { echo "Secret TMDB_TOKEN manquant"; exit 1; }
+          node -e 'require("fs").writeFileSync("secrets.json", JSON.stringify({tmdbToken: process.env.TMDB_TOKEN}))'
+      - name: ffmpeg for Windows
+        run: |
+          mkdir -p /tmp/ff bin && cd /tmp/ff && npm init -y >/dev/null
+          npm_config_platform=win32 npm_config_arch=x64 npm i ffmpeg-static@5 ffprobe-static@3
+          cp node_modules/ffmpeg-static/ffmpeg.exe "$GITHUB_WORKSPACE/bin/"
+          cp node_modules/ffprobe-static/bin/win32/x64/ffprobe.exe "$GITHUB_WORKSPACE/bin/"
+      - name: Package
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nsis
+          npx electron-builder --win dir --x64
+          cd build && makensis -V2 -DVERSION="$VERSION" installer.nsi
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FILE="dist/Blush-Setup-$VERSION.exe"
+          SHA=$(sha256sum "$FILE" | cut -d' ' -f1)
+          NOTES=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
+          printf '%s\n\nsha256: %s\n' "${NOTES:-Nouvelle version de Blush}" "$SHA" > notes.md
+          gh release create "$GITHUB_REF_NAME" "$FILE" --title "Blush $VERSION" --notes-file notes.md

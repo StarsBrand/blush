@@ -1,16 +1,19 @@
 Unicode true
+!ifndef VERSION
+  !define VERSION "0.0.0"
+!endif
 !include "MUI2.nsh"
 Name "Blush"
-OutFile "..\dist\Blush-Setup-2.1.0.exe"
+OutFile "..\dist\Blush-Setup-${VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\Blush"
 InstallDirRegKey HKCU "Software\Blush" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-BrandingText "Blush 2.1.0"
-VIProductVersion "2.1.0.0"
+BrandingText "Blush ${VERSION}"
+VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=1036 "ProductName" "Blush"
 VIAddVersionKey /LANG=1036 "FileDescription" "Installation de Blush"
-VIAddVersionKey /LANG=1036 "FileVersion" "2.1.0"
+VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1036 "CompanyName" "Evern"
 VIAddVersionKey /LANG=1036 "LegalCopyright" "Evern"
 !define MUI_ICON "icon.ico"
@@ -37,7 +40,7 @@ Section "Blush" SecMain
   WriteRegStr HKCU "Software\Blush" "InstallDir" "$INSTDIR"
   !define UK "Software\Microsoft\Windows\CurrentVersion\Uninstall\Blush"
   WriteRegStr HKCU "${UK}" "DisplayName" "Blush"
-  WriteRegStr HKCU "${UK}" "DisplayVersion" "2.1.0"
+  WriteRegStr HKCU "${UK}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UK}" "Publisher" "Evern"
   WriteRegStr HKCU "${UK}" "DisplayIcon" "$INSTDIR\Blush.exe"
   WriteRegStr HKCU "${UK}" "InstallLocation" "$INSTDIR"

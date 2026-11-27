@@ -64,5 +64,5 @@
     "multicast-dns": "^7.2.5",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Groupes de profils : le compte admin (protégé par mot de passe) crée des groupes comme Famille ou Amis et y range les profils par glisser-déposer. Il peut aussi retirer le mot de passe d’un profil oublié, supprimer un profil ou passer l’admin à quelqu’un d’autre. Jusqu’à 60 profils, avec une recherche quand il y en a beaucoup."
+  "releaseNotes": "Blush 3.4.0 : nouveau look. Thème clair, taille des affiches (compact, normal, grand), affiches qui s’inclinent au survol, fiche qui s’ouvre depuis l’affiche avec effet de profondeur, mode cinéma dans le lecteur (interface plus discrète), écran de veille avec les fonds de tes films, décor de saison (neige en décembre, cœurs autour du 14 février, Halloween), animation du logo au lancement et squelettes de chargement. Tout se règle dans Réglages, section Affichage."
 }

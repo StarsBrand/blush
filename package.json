@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {
@@ -64,5 +64,5 @@
     "multicast-dns": "^7.2.5",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Blush 3.5.0 : le lecteur gagne en confort. Signets avec note (touche B, repères sur la barre, liste dans la fiche du film), file d’attente « À suivre » lancée automatiquement à la fin d’un film, mini-lecteur flottant déplaçable pour parcourir la bibliothèque en regardant (touche I), capture d’écran (touche C) et carte de citation avec la réplique affichée, enregistrées dans Images > Blush, entracte avec compte à rebours, mode nuit (voix claires, explosions adoucies), option anti-spoiler dans Réglages et préchargement de l’épisode suivant."
+  "releaseNotes": "Blush 3.6.0 : ta bibliothèque devient plus vivante. Film surprise avec petit tirage au sort, tags et notes privées sur chaque titre, « Tout marquer comme vu » pour une série, programmation d’une séance avec rappel et ajout à Google Agenda, calendrier de 6 mois, 14 badges à débloquer, défi mensuel et rétrospective de l’année façon Wrapped. Nouveau dans Réglages : Entretien de la bibliothèque (espace disque, plus gros fichiers, doublons et versions, santé des fiches), notification Windows quand un film est ajouté, demandes de films (chacun peut demander, l’admin valide, et tu es prévenu quand le film arrive). La recherche trouve aussi une réplique dans les sous-titres .srt et .vtt et ouvre le film à la bonne seconde."
 }

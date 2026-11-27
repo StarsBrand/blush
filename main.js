@@ -1,4 +1,4 @@
-const { app, BrowserWindow, protocol, ipcMain, shell, dialog, nativeTheme, Tray, Menu, nativeImage, session } = require('electron');
+const { app, BrowserWindow, protocol, ipcMain, shell, dialog, nativeTheme, Tray, Menu, nativeImage, session, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -397,6 +397,7 @@ async function background() {
           }
           saveJson('metas.json', metas);
           notify('meta-updated', { path: f.path, meta: metas[keyOf(f.path)] });
+          reconcileRequests();
         }
       }
     } while (bgAgain);
@@ -582,6 +583,75 @@ function needToken(pid, token) {
   if (p.pwHash && tokens.get(token) !== pid && !(isAdminTok(token) && state.profiles.find(x => x.id === adminId()).pwHash)) throw new Error('profil verrouillé');
 }
 
+// ---------- lot 4: disks, new-film alerts, film requests, subtitle search ----------
+function diskInfos() {
+  return getDirs().map(d => {
+    try { const s = fs.statfsSync(d); return { dir: d, total: s.bsize * s.blocks, free: s.bsize * s.bavail }; } catch (e) { return { dir: d, total: 0, free: 0 }; }
+  });
+}
+let known;
+const niceName = n => String(n || '').replace(/\.[^.\\/]+$/, '').replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim();
+function checkNew(list) {
+  if (known === undefined) { const k = loadJson('known.json', null); known = Array.isArray(k) ? new Set(k) : null; }
+  const paths = list.map(f => f.path);
+  if (known === null) { if (!paths.length) return; known = new Set(paths); saveJson('known.json', paths); return; }
+  const fresh = list.filter(f => !known.has(f.path));
+  if (!fresh.length) return;
+  for (const q of paths) known.add(q);
+  saveJson('known.json', [...known]);
+  const movs = fresh.filter(f => !f.ep), eps = fresh.length - movs.length;
+  const body = movs.length === 1 && !eps ? niceName(movs[0].name)
+    : (movs.length ? movs.length + ' films' + (eps ? ' et ' + eps + ' épisode' + (eps > 1 ? 's' : '') : '') : eps + ' épisode' + (eps > 1 ? 's' : ''));
+  notify('films-added', { id: fresh[0].id, body });
+  const seen = win && !win.isDestroyed() && win.isVisible() && win.isFocused();
+  if (config.notifyAdded !== false && !seen && Notification.isSupported()) {
+    try { const n = new Notification({ title: 'Nouveau dans Blush', body }); n.on('click', () => { showWin(); notify('open-film', fresh[0].id); }); n.show(); } catch (e) {}
+  }
+}
+const reqList = () => (state.requests = state.requests || []);
+const haveTmdb = id => films.some(f => { const m = metas[keyOf(f.path)]; return m && !m.episode && !m.tv && m.tmdbId === id; });
+function reconcileRequests() {
+  const rq = reqList(); if (!rq.some(r => r.status === 'pending')) return;
+  let ch = false;
+  for (const r of rq) if (r.status === 'pending') {
+    const hit = films.find(f => { const m = metas[keyOf(f.path)]; return m && !m.episode && !m.tv && m.tmdbId === r.tmdbId; });
+    if (hit) { r.status = 'added'; r.filmId = hit.id; r.doneAt = Date.now(); r.seen = false; ch = true; }
+  }
+  if (ch) { saveJson('state.json', state); notify('requests-changed'); }
+}
+const noAccent = t => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const subCache = new Map();
+async function subCues(file) {
+  let st; try { st = await fsp.stat(file); } catch (e) { return []; }
+  const sig = st.size + ':' + Math.round(st.mtimeMs), c = subCache.get(file);
+  if (c && c.sig === sig) return c.cues;
+  let txt; try { txt = decodeText(await fsp.readFile(file)).replace(/\r/g, ''); } catch (e) { return []; }
+  const cues = [], re = /(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})[ \t]*-->[^\n]*\n([\s\S]*?)(?=\n[ \t]*\n|$)/g;
+  let m;
+  while ((m = re.exec(txt))) {
+    const text = m[5].replace(/<[^>]+>|\{[^}]*\}/g, '').replace(/\n+/g, ' ').trim();
+    if (text) cues.push({ t: (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + (+m[3]) + (+m[4]) / 1000, text, n: noAccent(text) });
+  }
+  if (subCache.size > 400) subCache.delete(subCache.keys().next().value);
+  subCache.set(file, { sig, cues });
+  return cues;
+}
+async function subSearch(q) {
+  const s = noAccent(String(q || '')).trim().replace(/\s+/g, ' ');
+  if (s.length < 3 || s.length > 80) return [];
+  const out = [];
+  for (const f of films.slice()) {
+    const subs = (f.extSubs || []).filter(x => x.fmt === 'srt' || x.fmt === 'vtt').slice(0, 2);
+    for (const sub of subs) {
+      const cues = await subCues(sub.path); let n = 0;
+      for (const c of cues) if (c.n.includes(s)) { out.push({ id: f.id, t: c.t, text: c.text.slice(0, 200), label: sub.label || '' }); if (++n >= 3) break; }
+      if (n) break;
+    }
+    if (out.length >= 60) break;
+  }
+  return out;
+}
+
 let nowCache = null;
 const API = {
   async defaultDir() { return getDirs()[0]; },
@@ -595,10 +665,53 @@ const API = {
       await fsp.mkdir(dirs[0], { recursive: true }).catch(() => {});
       const list = await scan();
       watchAll(dirs);
+      checkNew(list);
+      reconcileRequests();
       background();
       const showKeys = [...new Set(list.filter(f => f.ep).map(f => f.ep.key))];
       return { ok: true, films: list, dirs, errors: list.errors, metas: Object.fromEntries(list.map(f => [f.path, metas[keyOf(f.path)] || null])), shows: Object.fromEntries(showKeys.map(k => [k, shows[k] || null])) };
     } catch (e) { return { ok: false, error: e.code || e.message }; }
+  },
+  async diskInfo() { return diskInfos(); },
+  async subSearch(q) { return subSearch(q); },
+  async requestList(pid, token) {
+    needToken(pid, token);
+    return { admin: pid === adminId(), list: reqList().map(r => ({ ...r, mine: r.pid === pid })).sort((a, b) => b.at - a.at) };
+  },
+  async requestAdd(pid, token, it) {
+    needToken(pid, token);
+    const id = Number(it && it.tmdbId); if (!id) throw new Error('film invalide');
+    const rq = reqList();
+    if (rq.some(r => r.tmdbId === id && r.status === 'pending')) return { dup: true };
+    if (haveTmdb(id)) return { have: true };
+    const p = state.profiles.find(x => x.id === pid), title = String(it.title || '').slice(0, 120);
+    rq.push({ id: crypto.randomBytes(5).toString('hex'), pid, name: p.name, tmdbId: id, title, year: String(it.year || '').slice(0, 4), poster: /^https:\/\/image\.tmdb\.org\//.test(it.poster || '') ? it.poster : '', at: Date.now(), status: 'pending' });
+    if (rq.length > 300) rq.splice(0, rq.length - 300);
+    saveJson('state.json', state);
+    notify('requests-changed');
+    if (pid !== adminId() && Notification.isSupported()) { try { const n = new Notification({ title: 'Demande de film', body: p.name + ' voudrait voir « ' + title + ' »' }); n.on('click', () => { showWin(); notify('open-requests'); }); n.show(); } catch (e) {} }
+    return { ok: true };
+  },
+  async requestSet(pid, token, id, status) {
+    needToken(pid, token);
+    if (pid !== adminId()) throw new Error('réservé au compte admin');
+    if (!['pending', 'added', 'declined'].includes(status)) throw new Error('bad');
+    const r = reqList().find(x => x.id === id); if (!r) throw new Error('introuvable');
+    r.status = status; r.doneAt = status === 'pending' ? 0 : Date.now(); r.seen = status !== 'added';
+    saveJson('state.json', state); notify('requests-changed'); return true;
+  },
+  async requestDelete(pid, token, id) {
+    needToken(pid, token);
+    const rq = reqList(), i = rq.findIndex(x => x.id === id); if (i < 0) return true;
+    if (rq[i].pid !== pid && pid !== adminId()) throw new Error('pas ta demande');
+    rq.splice(i, 1); saveJson('state.json', state); notify('requests-changed'); return true;
+  },
+  async requestAck(pid, token) {
+    needToken(pid, token);
+    const mine = reqList().filter(r => r.pid === pid && r.status === 'added' && !r.seen);
+    for (const r of mine) r.seen = true;
+    if (mine.length) saveJson('state.json', state);
+    return mine.map(r => ({ title: r.title, filmId: r.filmId }));
   },
   async stateGet() { adminId(); return { profiles: state.profiles.map(publicProfile), groups: state.groups || [] }; },
   async groupSave(tok, g) {
@@ -738,7 +851,7 @@ const API = {
     saveJson('metas.json', metas);
     return metas[keyOf(p)];
   },
-  async settings() { return { gpu: gpuEncoder || 'processeur', osKey: !!config.osKey, autostart: !!config.autostart, tray: !!config.tray, fullscreen: !!config.fullscreen, version: app.getVersion(), tmdbKey: config.tmdbToken ? 'perso' : (secrets.tmdbToken ? 'intégrée' : 'aucune'), lan: !!config.lan, lanUrl: lanServer ? lanUrl() : '', remote: !!config.remote, remoteUrl: config.remoteUrl || '', hasToken: !!config.remoteToken, remoteStatus: remote.status, remoteError: remote.error }; },
+  async settings() { return { gpu: gpuEncoder || 'processeur', osKey: !!config.osKey, autostart: !!config.autostart, notifyAdded: config.notifyAdded !== false, tray: !!config.tray, fullscreen: !!config.fullscreen, version: app.getVersion(), tmdbKey: config.tmdbToken ? 'perso' : (secrets.tmdbToken ? 'intégrée' : 'aucune'), lan: !!config.lan, lanUrl: lanServer ? lanUrl() : '', remote: !!config.remote, remoteUrl: config.remoteUrl || '', hasToken: !!config.remoteToken, remoteStatus: remote.status, remoteError: remote.error }; },
   async setRemote(on, token, url) {
     if (token) config.remoteToken = String(token).trim().replace(/^.*--token\s+/, '').replace(/^.*\s/, '');
     if (url != null) config.remoteUrl = String(url).trim().replace(/\/+$/, '');
@@ -749,7 +862,7 @@ const API = {
     return { remote: config.remote, status: remote.status, error: remote.error };
   },
   async setOption(k, v) {
-    if (!['autostart', 'tray', 'fullscreen'].includes(k)) throw new Error('bad');
+    if (!['autostart', 'tray', 'fullscreen', 'notifyAdded'].includes(k)) throw new Error('bad');
     config[k] = !!v; saveJson('config.json', config);
     if (k === 'autostart' && app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] });
     if (k === 'tray') { if (v) makeTray(); else if (tray) { tray.destroy(); tray = null; } }
@@ -824,7 +937,7 @@ ipcMain.handle('backup-import', async () => {
   if (r.canceled) return false;
   const b = JSON.parse(await fsp.readFile(r.filePaths[0], 'utf8'));
   if (!b || b.blush !== 1 || !b.state) throw new Error('fichier invalide');
-  state = { profiles: (b.state.profiles || []).filter(p => p && p.id), data: b.state.data || {}, groups: b.state.groups || [], adminId: b.state.adminId || '' };
+  state = { profiles: (b.state.profiles || []).filter(p => p && p.id), data: b.state.data || {}, groups: b.state.groups || [], adminId: b.state.adminId || '', requests: b.state.requests || [] };
   if (b.config) { for (const k of ['dirs', 'overrides', 'showOverrides']) if (b.config[k]) config[k] = b.config[k]; saveJson('config.json', config); }
   saveJson('state.json', state);
   return true;
@@ -1160,7 +1273,7 @@ function lanHandler(req, res) {
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
       const args = q.get('args') ? JSON.parse(q.get('args')) : [];
-      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'accent', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer'];
+      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'accent', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer', 'requestList', 'requestAdd', 'requestSet', 'requestDelete', 'requestAck', 'tmdbSearch', 'subSearch'];
       if (!open.includes(name)) return sendJson(res, 403, { error: 'forbidden' });
       if (name === 'stopStreams') return sendJson(res, 200, true);
       try { sendJson(res, 200, await API[name](...args)); } catch (e) { sendJson(res, 500, { error: e.message }); }

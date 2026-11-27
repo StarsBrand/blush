@@ -44,10 +44,11 @@
   <div class="set wide">
     <button class="icon x" data-close aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <h3>Réglages</h3>
+    <div class="acts" style="margin:8px 0 0"><button class="btn sec" id="reqOpen">Demandes de films</button></div>
     <div class="desk-only">
       <h4>Bibliothèque</h4>
       <div id="dirList"></div>
-      <div class="acts"><button class="btn sec" id="addDir">Ajouter un dossier</button></div>
+      <div class="acts"><button class="btn sec" id="addDir">Ajouter un dossier</button><button class="btn sec" id="careOpen">Entretien de la bibliothèque</button></div>
       <p>Sous-titres : pose un .srt au même nom que le film (Mon film.fr.srt). Séries : nomme les fichiers avec S01E01.</p>
 
       <h4>Regarder ailleurs</h4>
@@ -69,6 +70,7 @@
       <div class="toggle-row"><button class="switch" data-opt="autostart" role="switch" aria-checked="false"><i></i></button><span>Lancer Blush au démarrage de Windows</span></div>
       <div class="toggle-row"><button class="switch" data-opt="tray" role="switch" aria-checked="false"><i></i></button><span>Rester dans la zone de notification à la fermeture (le partage continue)</span></div>
       <div class="toggle-row"><button class="switch" data-opt="fullscreen" role="switch" aria-checked="false"><i></i></button><span>Ouvrir en plein écran</span></div>
+      <div class="toggle-row"><button class="switch" data-opt="notifyAdded" role="switch" aria-checked="true"><i></i></button><span>Prévenir quand un film est ajouté à la bibliothèque</span></div>
 
       <h4>Services</h4>
       <label for="keyIn">Clé TMDB (affiches et infos)</label>
@@ -150,7 +152,31 @@
     <p class="olbl">Envie de</p><div class="seg" id="pkMood"></div>
     <div class="toggle-row"><button class="switch" id="pkUnseen" role="switch" aria-checked="true"><i></i></button><span>Seulement ce que je n’ai pas vu</span></div>
     <div class="pkres" id="pkRes"></div>
-    <div class="acts"><button class="btn pri" id="pkGo">Me proposer 3 idées</button><button class="btn sec" id="duoOpen">Soirée à deux</button></div>
+    <div class="acts"><button class="btn pri" id="pkGo">Me proposer 3 idées</button><button class="btn sec" id="pkSurp">Film surprise</button><button class="btn sec" id="duoOpen">Soirée à deux</button></div>
+  </div>
+</div>
+<div class="ov wrapov" id="wrap" role="dialog" aria-modal="true" aria-label="Ma rétrospective">
+  <div class="wbars" id="wBars"></div>
+  <button class="icon x" data-close aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  <button class="wnav prev" id="wPrev" aria-label="Précédent"></button><button class="wnav next" id="wNext" aria-label="Suivant"></button>
+  <div class="wslide" id="wSlide"></div>
+</div>
+<div class="ov" id="care" role="dialog" aria-modal="true" aria-label="Entretien de la bibliothèque">
+  <div class="set wide">
+    <button class="icon x" data-close aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <h3>Entretien de la bibliothèque</h3>
+    <div id="careBody"></div>
+  </div>
+</div>
+<div class="ov" id="reqs" role="dialog" aria-modal="true" aria-label="Demandes de films">
+  <div class="set wide">
+    <button class="icon x" data-close aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <h3>Demandes de films</h3>
+    <p>Un film manque ? Demande-le, tu seras prévenu dès qu’il est ajouté.</p>
+    <div class="pickrow" style="margin-top:14px"><input id="rqQ" class="field" type="search" placeholder="Titre du film" aria-label="Titre du film"><button class="btn pri" id="rqGo">Chercher</button></div>
+    <div class="fix-grid" id="rqRes"></div>
+    <h4>Les demandes</h4>
+    <div id="rqList"></div>
   </div>
 </div>
 <div class="ov" id="duo" role="dialog" aria-modal="true" aria-label="Soirée à deux">

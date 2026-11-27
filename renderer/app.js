@@ -20,6 +20,7 @@ const api = desk || (isWeb ? {
   stateGet: () => call('stateGet'), unlockProfile: (id, pw) => call('unlockProfile', id, pw), profileData: (id, t) => call('profileData', id, t),
   profileSave: (p, t, pw) => call('profileSave', p, t, pw), profileDelete: (id, t) => call('profileDelete', id, t),
   statePatch: (id, t, k, v) => call('statePatch', id, t, k, v), nowPlaying: () => call('nowPlaying'), reviews: k => call('reviews', k), ratingStats: () => call('ratingStats'), groupSave: (t, g) => call('groupSave', t, g), groupDelete: (t, id) => call('groupDelete', t, id), profileMove: (t, p, g) => call('profileMove', t, p, g), adminClearPassword: (t, p) => call('adminClearPassword', t, p), adminTransfer: (t, p) => call('adminTransfer', t, p), sprite: p => call('sprite', p), accent: p => call('accent', p),
+  tmdbSearch: q => call('tmdbSearch', q), subSearch: q => call('subSearch', q), requestList: (i, t) => call('requestList', i, t), requestAdd: (i, t, it) => call('requestAdd', i, t, it), requestSet: (i, t, r, st) => call('requestSet', i, t, r, st), requestDelete: (i, t, r) => call('requestDelete', i, t, r), requestAck: (i, t) => call('requestAck', i, t),
   hubSend: (t, d) => call('hubSend', t, d, CID)
 } : null);
 const URLS = {
@@ -98,7 +99,7 @@ let films = [], metas = {}, showMetas = {}, dirs = [], sig = null, query = '', c
 let view = 'home', person = '', viewArg = '';
 let profiles = [], me = null, token = '';
 const D = {}; // current profile data
-const DEF = { progress: {}, seen: {}, watched: {}, prefs: {}, list: {}, cols: [], ratings: {}, reviews: {}, reviewAt: {}, stats: { time: 0, genres: {}, plays: {}, days: {} }, filmPrefs: {}, queue: [], bookmarks: {} };
+const DEF = { progress: {}, seen: {}, watched: {}, prefs: {}, list: {}, cols: [], ratings: {}, reviews: {}, reviewAt: {}, stats: { time: 0, genres: {}, plays: {}, days: {} }, filmPrefs: {}, queue: [], bookmarks: {}, tags: {}, pnotes: {}, sessions: [], badges: {} };
 const tokens = store.get('tokens', {});
 const saveTimers = {};
 function saveP(k) {
@@ -175,6 +176,18 @@ function buildIndex() {
 const showOf = key => shows.find(s => s.key === key);
 const showTitle = s => showMeta(s.key) ? showMeta(s.key).title : s.name;
 const queueBtn = k => '<button class="btn sec" data-queue="' + esc(k) + '" aria-pressed="' + (D.queue || []).includes(k) + '">' + ((D.queue || []).includes(k) ? 'Dans la file' : 'À suivre') + '</button>';
+const privBlock = k => {
+  const tg = (D.tags && D.tags[k]) || [];
+  return '<div class="priv" data-pblock="' + esc(k) + '"><h4>Mes tags et notes</h4><div class="tagrow">' + tg.map(t => '<span class="tagchip"><button data-tagq="' + esc(t) + '">' + esc(t) + '</button><button class="tx" data-tagdel="' + esc(t) + '" data-k="' + esc(k) + '" aria-label="Retirer le tag ' + esc(t) + '">×</button></span>').join('') +
+    '<input class="field tagin" data-tagadd="' + esc(k) + '" maxlength="24" placeholder="+ tag" aria-label="Ajouter un tag"></div>' +
+    '<textarea class="field" data-pnote="' + esc(k) + '" rows="2" maxlength="1000" placeholder="Note privée, visible par toi seul">' + esc((D.pnotes || {})[k] || '') + '</textarea></div>';
+};
+const sessBtn = k => '<button class="btn sec" data-sessform="' + esc(k) + '">Programmer une séance</button>';
+const sessForm = k => '<div class="sessform" id="sessForm" hidden><div class="seg"><button data-sessq="tonight">Ce soir 21 h</button><button data-sessq="tomorrow">Demain 21 h</button><button data-sessq="sat">Samedi 20 h 30</button></div><div class="pickrow mini"><input type="datetime-local" class="field" id="sessAt" aria-label="Date et heure de la séance"><button class="btn pri sm" data-sessgo="' + esc(k) + '">Programmer</button><button class="btn sec sm" data-sesscal="' + esc(k) + '">Google Agenda</button></div></div>';
+const seenBtns = (s, cs) => {
+  const allS = s.eps.filter(e => e.ep.s === cs).every(e => D.watched[e.path]), all = s.eps.every(e => D.watched[e.path]);
+  return '<div class="acts seenacts"><button class="btn sec sm" data-seen="season" data-skey="' + esc(s.key) + '" data-s="' + cs + '">Saison ' + cs + (allS ? ' : marquer non vue' : ' : marquer comme vue') + '</button><button class="btn sec sm" data-seen="all" data-skey="' + esc(s.key) + '" data-s="' + cs + '">' + (all ? 'Tout marquer non vu' : 'Tout marquer comme vu') + '</button></div>';
+};
 const bkSheet = f => { const l = bkOf(f); return l.length ? '<div class="bks"><h4>Signets</h4><div class="bkrow2">' + l.map(b => '<button data-bkopen="' + esc(f.id) + '" data-t="' + b.t + '"><b>' + fmtTime(b.t) + '</b>' + esc(b.note || 'Signet') + '</button>').join('') + '</div></div>' : ''; };
 const spoilCls = f => (!D.watched[f.path] && !progress[f.id]) ? ' sp' : '';
 function showResume(s) {
@@ -290,7 +303,7 @@ function smartSearch(q) {
   return items.map(x => {
     const isShow = !!x.eps;
     const m = isShow ? showMeta(x.key) || {} : meta(x) || {};
-    const title = noAcc([isShow ? showTitle(x) : T(x), m.original, isShow ? x.name : x.ptitle, m.collection && m.collection.name].join(' '));
+    const title = noAcc([isShow ? showTitle(x) : T(x), m.original, isShow ? x.name : x.ptitle, m.collection && m.collection.name, ((D.tags || {})[isShow ? 's:' + x.key : 'f:' + x.path] || []).join(' ')].join(' '));
     const year = Number(isShow ? m.year : Y(x)) || 0;
     const ppl = noAcc([...(m.cast || []), ...(m.director || [])].join(' | '));
     if (crit.genres.length && !crit.genres.every(g => (m.genres || []).includes(g))) return null;
@@ -335,7 +348,8 @@ function render() {
   hero.hidden = !(view === 'home' && !query);
   if (query) {
     const hits = smartSearch(query);
-    rows.innerHTML = '<section class="page"><h1 class="ph">Résultats pour « ' + esc(query) + ' »<span class="n">' + hits.length + '</span></h1>' + (hits.length ? grid(hits) : '<p class="empty">Rien trouvé. Essaie « comédie années 2000 », « avec Brad Pitt », « horreur non vu ».</p>') + '</section>';
+    rows.innerHTML = '<section class="page"><h1 class="ph">Résultats pour « ' + esc(query) + ' »<span class="n">' + hits.length + '</span></h1>' + (hits.length ? grid(hits) : '<p class="empty">Aucun titre trouvé. Essaie « comédie années 2000 », « avec Brad Pitt », « horreur non vu ».</p>') + (!hits.length && api.requestAdd ? '<div class="acts" style="margin:0 max(3vw,20px) 10px"><button class="btn sec" data-rqfrom>Demander ce film</button></div>' : '') + (api.subSearch && noAcc(query).trim().length >= 3 ? '<div id="subHits"></div>' : '') + '</section>';
+    if ($('#subHits')) subSearchRun(query);
   } else if (view === 'home') renderHome();
   else if (view === 'films') renderFilms();
   else if (view === 'series') renderSeries();
@@ -346,6 +360,48 @@ function render() {
   $$('.row[data-row] .track').forEach(t => { const k = t.closest('.row').dataset.row; if (keep[k]) t.scrollLeft = keep[k]; });
   focusFix();
 }
+const sessWhen = at => {
+  const d = new Date(at), t = new Date(), day0 = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), diff = Math.round((day0(d) - day0(t)) / 864e5), hm = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  return (diff === 0 ? 'Ce soir' : diff === 1 ? 'Demain' : d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'short' })) + ' à ' + hm;
+};
+function sessPreset(w) {
+  const d = new Date(), at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 21, 0);
+  if (w === 'tomorrow') at.setDate(at.getDate() + 1);
+  else if (w === 'sat') { at.setHours(20, 30); at.setDate(at.getDate() + ((6 - at.getDay() + 7) % 7 || (at < d ? 7 : 0))); }
+  else if (at < d) at.setDate(at.getDate() + 1);
+  const z = n => String(n).padStart(2, '0');
+  $('#sessAt').value = at.getFullYear() + '-' + z(at.getMonth() + 1) + '-' + z(at.getDate()) + 'T' + z(at.getHours()) + ':' + z(at.getMinutes());
+}
+function sessBlock() {
+  const list = (D.sessions || []).filter(x => x.at > Date.now() - 3 * 3600e3).sort((a, b) => a.at - b.at).filter(x => keyItem(x.key));
+  if (!list.length) return '';
+  return '<section class="row sess"><div class="rh"><h2>Prochaines séances<span class="n">' + list.length + '</span></h2></div><div class="sesslist">' + list.map(x => { const it = keyItem(x.key); return '<div class="sessone"><button class="sessgo" data-sessopen="' + esc(x.key) + '"><b>' + esc(sessWhen(x.at)) + '</b><span>' + esc(it.eps ? showTitle(it) : T(it)) + '</span></button><button class="sessx" data-sessdel="' + esc(x.id) + '" aria-label="Annuler cette séance">×</button></div>'; }).join('') + '</div></section>';
+}
+function checkSessions() {
+  if (!me || !D.sessions) return;
+  const now = Date.now(); let ch = false;
+  for (const x of D.sessions) {
+    if (!x.fired && x.at <= now && now - x.at < 6 * 3600e3) {
+      x.fired = true; ch = true; const it = keyItem(x.key), name = it ? (it.eps ? showTitle(it) : T(it)) : 'ton film';
+      toast('C’est l’heure de votre séance : ' + name);
+      try { if (typeof Notification !== 'undefined' && Notification.permission === 'granted') { const n = new Notification('Séance Blush', { body: name }); n.onclick = () => { window.focus(); if (it) { if (it.eps) openShow(it.key); else openDetail(it); } }; } } catch (e) {}
+    }
+  }
+  const keep = D.sessions.filter(x => now - x.at < 12 * 3600e3); if (keep.length !== D.sessions.length) { D.sessions = keep; ch = true; }
+  if (ch) { saveP('sessions'); scheduleRender(); }
+}
+setInterval(checkSessions, 30000);
+document.addEventListener('keydown', e => {
+  const t = e.target.closest && e.target.closest('[data-tagadd]'); if (!t || e.key !== 'Enter') return;
+  e.preventDefault(); const k = t.dataset.tagadd, v = t.value.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 24); if (!v) return;
+  D.tags = D.tags || {}; const l = D.tags[k] || []; if (!l.includes(v) && l.length < 12) l.push(v); D.tags[k] = l; saveP('tags');
+  const b = t.closest('[data-pblock]'), note = b.querySelector('textarea').value; b.outerHTML = privBlock(k); const nb = $('[data-pblock="' + k.replace(/"/g, '\\"') + '"]'); if (nb) { nb.querySelector('textarea').value = note; nb.querySelector('.tagin').focus(); }
+});
+let pnT = 0;
+document.addEventListener('input', e => {
+  const n = e.target.closest && e.target.closest('[data-pnote]'); if (!n) return;
+  clearTimeout(pnT); pnT = setTimeout(() => { const k = n.dataset.pnote, v = n.value.trim(); D.pnotes = D.pnotes || {}; if (v) D.pnotes[k] = v.slice(0, 1000); else delete D.pnotes[k]; saveP('pnotes'); }, 500);
+});
 function renderHome() {
   const all = [...movies, ...shows.flatMap(s => s.eps)];
   const resume = all.filter(f => progress[f.id]).sort((a, b) => progress[b.id].at - progress[a.id].at);
@@ -360,7 +416,8 @@ function renderHome() {
   const recentSeen = movies.filter(f => D.seen[f.path] && !progress[f.id]).sort((a, b) => D.seen[b.path] - D.seen[a.path]);
   const newEps = shows.flatMap(s => s.eps).filter(e => !D.watched[e.path] && Date.now() - e.added < 14 * 864e5).sort((a, b) => b.added - a.added);
   const folders = [...new Set(movies.map(f => f.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
-  $('#rows').innerHTML =
+  checkBadges();
+  $('#rows').innerHTML = sessBlock() + wrapPromo() +
     row('resume', 'Continuer à regarder', resume) +
     row('queue', 'File d’attente', queueItems()) +
     row('mylist', 'Ma liste', listItems()) +
@@ -471,6 +528,7 @@ function renderCinema() {
   box.innerHTML = '<section class="page"><h1 class="ph">Au cinéma</h1><h2 class="sh">À l’affiche</h2><div class="cgrid">' + cinema.now.map(tile).join('') + '</div><h2 class="sh">Prochainement</h2><div class="cgrid">' + cinema.soon.map(tile).join('') + '</div><p class="src">Sorties en France, données TMDB.</p></section>';
 }
 function renderStats() {
+  checkBadges();
   const st = D.stats;
   const seenFilms = movies.filter(f => D.watched[f.path]).length;
   const seenEps = shows.flatMap(s => s.eps).filter(e => D.watched[e.path]).length;
@@ -482,6 +540,9 @@ function renderStats() {
   const dhm = sec => sec < 3600 ? Math.round(sec / 60) + ' min' : String(Math.round(sec / 360) / 10).replace('.', ',') + ' h';
   $('#rows').innerHTML = '<section class="page"><h1 class="ph">Mes stats</h1><div class="kpis">' +
     '<div><b>' + dhm(st.time || 0) + '</b><span>regardées</span></div><div><b>' + seenFilms + '</b><span>films vus</span></div><div><b>' + seenEps + '</b><span>épisodes vus</span></div><div><b>' + esc(genres[0] ? genres[0][0] : '–') + '</b><span>genre préféré</span></div></div>' +
+    '<div class="acts statacts"><button class="btn pri" data-wrap="' + new Date().getFullYear() + '">Ma rétrospective ' + new Date().getFullYear() + '</button></div>' + challengeHtml() +
+    '<h2 class="sh">Calendrier</h2>' + calHtml() +
+    '<h2 class="sh">Badges</h2>' + badgesHtml() +
     '<div class="statgrid"><div><h2 class="sh">30 derniers jours</h2><div class="days">' + days.map(([d, s]) => '<i title="' + esc(new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' : ' + Math.round(s / 60) + ' min') + '" style="height:' + Math.max(2, s / dmax * 100) + '%"></i>').join('') + '</div><p class="src">Minutes regardées par jour.</p></div>' +
     '<div><h2 class="sh">Genres</h2>' + (genres.length ? genres.slice(0, 8).map(([g, s]) => '<div class="hbar"><span>' + esc(g) + '</span><i style="width:' + (s / gmax * 100) + '%"></i><b>' + dhm(s) + '</b></div>').join('') : '<p class="empty">Regarde quelques films pour voir tes genres.</p>') + '</div></div>' +
     (plays.length ? '<h2 class="sh">Les plus revus</h2>' + plays.map(x => '<p class="cred"><b>' + esc(x.f.ep ? T(x.f) + ' ' + epCode(x.f) : T(x.f)) + '</b> · ' + x.n + ' fois</p>').join('') : '') + '</section>';
@@ -550,9 +611,9 @@ function openDetail(f) {
     '<div class="acts" style="margin-top:18px"><button class="btn pri" data-play="' + esc(f.id) + '">' + ICON.play + (p ? 'Reprendre' : 'Lecture') + '</button>' +
     (p ? '<button class="btn sec" data-act="restart">Depuis le début</button>' : '') +
     '<button class="btn sec round" data-mylist="' + esc(k) + '" title="Ma liste" aria-label="Ma liste">' + (D.list[k] ? ICON.check : ICON.plus) + '</button>' +
-    queueBtn(queueKeyOf(f)) +
+    queueBtn(queueKeyOf(f)) + sessBtn(k) +
     (m && m.trailer ? (desk ? '<button class="btn sec" data-act="trailer">Bande-annonce</button>' : '<a class="btn sec" target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=' + esc(m.trailer) + '">Bande-annonce</a>') : '') +
-    '<button class="btn sec" data-act="watched">' + (D.watched[f.path] ? 'Marquer non vu' : 'Marquer comme vu') + '</button>' + colPicker(k) + '</div>' + endTxt +
+    '<button class="btn sec" data-act="watched">' + (D.watched[f.path] ? 'Marquer non vu' : 'Marquer comme vu') + '</button>' + colPicker(k) + '</div>' + sessForm(k) + endTxt +
     (f.versions ? '<div class="langs"><span>Version</span>' + f.versions.map(v => '<button data-version="' + esc(v.id) + '" aria-pressed="' + (v === f) + '">' + esc([(v.probe && v.probe.height ? v.probe.height + 'p' : ''), v.name.split('.').pop().toUpperCase(), fmtSize(v.size)].filter(Boolean).join(' · ')) + '</button>').join('') + '</div>' : '') +
     (pr && pr.audios.length > 1 ? '<div class="langs"><span>Langue</span>' + pr.audios.map(a => '<button data-alang="' + a.i + '" aria-pressed="' + (a.i === pickAudio(pr, f)) + '">' + esc(langName(a.lang) || 'Piste ' + (a.i + 1)) + (a.title ? ' (' + esc(a.title) + ')' : '') + '</button>').join('') + '</div>' : '') +
     (m && m.overview ? '<p class="over' + spoilCls(f) + '">' + esc(m.overview) + '</p>' : '<p class="over">' + (desk && !m ? 'Pas encore d’infos pour ce film. Si Blush s’est trompé ou n’a rien trouvé, utilise « Corriger le film ».' : '') + '</p>') +
@@ -562,6 +623,7 @@ function openDetail(f) {
     (f.extSubs.length || (pr && pr.subs.some(s => s.text)) ? '<p class="cred">Sous-titres disponibles, à choisir pendant la lecture</p>' : '') +
     '<p class="cred">Ajouté le ' + esc(fmtDate(f.added)) + (p ? ' · arrêté à ' + fmtTime(p.t) : '') + '</p>' +
     bkSheet(f) +
+    privBlock(k) +
     reviewBlock(k, 'ce film') +
     (saga.length >= 2 ? '<div class="saga"><h4>' + esc(m.collection.name) + '</h4><div class="track">' + saga.map(card).join('') + '</div></div>' : '') +
     '<div class="acts tools">' + (desk ? '<button class="btn sec" data-act="external">Mon lecteur</button><button class="btn sec" data-act="reveal">Afficher dans le dossier</button><button class="btn sec" data-act="poster">Changer l’image</button><button class="btn sec" data-act="fix">Corriger le film</button>' : '<a class="btn sec" href="' + esc(URLS.file(f.path, 0, 1)) + '" download>' + ICON.dl + 'Télécharger sur cet appareil</a>') + '</div>' +
@@ -583,12 +645,14 @@ function openShow(key, season) {
     '<p class="meta">' + line.map(x => String(x).startsWith('<') ? x : esc(x)).join(' · ') + '</p>' +
     (m && m.genres.length ? '<div class="tags">' + m.genres.map(g => '<span>' + esc(g) + '</span>').join('') + '</div>' : '') +
     '<div class="acts" style="margin-top:18px"><button class="btn pri" data-play="' + esc(next.id) + '">' + ICON.play + (progress[next.id] ? 'Reprendre ' : 'Lecture ') + epCode(next) + '</button>' +
-    '<button class="btn sec round" data-mylist="' + esc(k) + '" title="Ma liste" aria-label="Ma liste">' + (D.list[k] ? ICON.check : ICON.plus) + '</button>' + queueBtn(k) + colPicker(k) +
+    '<button class="btn sec round" data-mylist="' + esc(k) + '" title="Ma liste" aria-label="Ma liste">' + (D.list[k] ? ICON.check : ICON.plus) + '</button>' + queueBtn(k) + sessBtn(k) + colPicker(k) +
     (desk ? '<button class="btn sec" data-fixshow="' + esc(key) + '">Corriger la série</button>' : '') + '</div>' +
     (m && m.overview ? '<p class="over">' + esc(m.overview) + '</p>' : '') +
     (m && m.cast.length ? '<p class="cred">Avec : <b>' + people(m.cast) + '</b></p>' : '') +
+    privBlock(k) +
     reviewBlock(k, 'cette série') +
-    '<div class="seasons">' + seasons.map(n => '<button data-season="' + n + '" data-skey="' + esc(key) + '" aria-pressed="' + (n === cs) + '">Saison ' + n + '</button>').join('') + '</div>' +
+    sessForm(k) +
+    '<div class="seasons">' + seasons.map(n => '<button data-season="' + n + '" data-skey="' + esc(key) + '" aria-pressed="' + (n === cs) + '">Saison ' + n + '</button>').join('') + '</div>' + seenBtns(s, cs) +
     '<div class="eps">' + s.eps.filter(e => e.ep.s === cs).map(e => {
       const em = epMeta(e), pp = pct(e);
       return '<button class="ep' + spoilCls(e) + '" data-play="' + esc(e.id) + '"><span class="en">' + e.ep.e + '</span>' + art(e, (pp ? '<span class="prog"><i style="width:' + pp.toFixed(1) + '%"></i></span>' : '') + (D.watched[e.path] ? '<span class="seen">Vu</span>' : ''), undefined, 'epart') +
@@ -669,7 +733,7 @@ async function scan() {
     Object.assign(showMetas, r.shows || {});
     const firstLoad = !loaded; loaded = true;
     const nsig = r.films.map(f => f.path + f.poster + f.thumb + !!f.probe).sort().join('|');
-    loadRatingStats();
+    loadRatingStats(); ackRequests();
     if (nsig === sig) { if (firstLoad) render(); return; }
     const before = new Set(films.map(f => f.path));
     const firstScan = sig === null;
@@ -741,7 +805,9 @@ function trackStats() {
   const day = new Date().toISOString().slice(0, 10); st.days = st.days || {}; st.days[day] = (st.days[day] || 0) + dt;
   const gs = (P.film.ep ? (showMeta(P.film.ep.key) || {}).genres : (meta(P.film) || {}).genres) || [];
   st.genres = st.genres || {}; for (const g of gs) st.genres[g] = (st.genres[g] || 0) + dt;
-  for (const d of Object.keys(st.days)) if (Date.now() - new Date(d).getTime() > 40 * 864e5) delete st.days[d];
+  const nw = new Date(); st.months = st.months || {}; st.months[day.slice(0, 7)] = (st.months[day.slice(0, 7)] || 0) + dt;
+  st.hours = st.hours || {}; st.hours[nw.getHours()] = (st.hours[nw.getHours()] || 0) + dt; st.wd = st.wd || {}; st.wd[nw.getDay()] = (st.wd[nw.getDay()] || 0) + dt;
+  for (const d of Object.keys(st.days)) if (Date.now() - new Date(d).getTime() > 400 * 864e5) delete st.days[d];
 }
 setInterval(() => { if (me && P.film) saveP('stats'); }, 30000);
 setInterval(() => { if (party.on && party.host && playing()) partyPush(true); }, 8000);
@@ -942,6 +1008,7 @@ function doSkip() {
 $('#pSkip').onclick = doSkip;
 function finishFilm() {
   const f = P.film; if (!f) return;
+  setTimeout(checkBadges, 600);
   if (P.dur) progress[f.id] = { t: P.dur, d: P.dur, at: Date.now() };
   saveProgress(true);
   const n = nextPlay(f), fromQ = nextPlay.q;
@@ -1635,6 +1702,7 @@ async function selectProfile(id, tok) {
   $('#who').hidden = true;
   setView('home');
   showNotes();
+  loadRequests(); ackRequests();
 }
 async function migrateV2(pid, tok) {
   // history saved by Blush 2.x lived in this window's storage
@@ -1851,6 +1919,17 @@ function pickRoll() {
   $('#pkRes').innerHTML = picks.length ? '<div class="pkgrid">' + picks.map(c => '<div class="pkone">' + (c.x.eps ? showCard(c.x) : card(c.x)) + '<p class="pkwhy">' + esc(c.why) + '</p></div>').join('') + '</div>' : '<p class="empty">Rien ne correspond. Essaie avec plus de temps ou une autre envie.</p>';
   $('#pkGo').textContent = picks.length ? 'Autres idées' : 'Me proposer 3 idées';
 }
+function pickSurprise() {
+  let pool = pickPool(false); if (!pool.length) { const keep = PK.unseen; PK.unseen = false; pool = pickPool(false); PK.unseen = keep; }
+  if (!pool.length) { $('#pkRes').innerHTML = '<p class="empty">Aucun film à tirer au sort pour l’instant.</p>'; return; }
+  const final = weightedPick(pool, 1)[0], box = $('#pkRes'); let i = 0; const steps = 14;
+  const tick = () => {
+    const c = i++ >= steps ? final : pool[Math.floor(Math.random() * pool.length)];
+    box.innerHTML = '<div class="pkgrid one"><div class="pkone ' + (c === final && i > steps ? 'big done' : 'big') + '">' + card(c.x) + (c === final && i > steps ? '<p class="pkwhy">Ce soir : ' + esc(c.why || '') + '</p>' : '') + '</div></div>';
+    if (i <= steps) setTimeout(tick, 50 + i * i * 1.7);
+  };
+  tick();
+}
 function openPick() { closeAll(); paintPick(); $('#pkRes').innerHTML = ''; $('#pkGo').textContent = 'Me proposer 3 idées'; PK.shown.clear(); $('#pick').classList.add('on'); focusFix(); }
 $('#pickBtn').onclick = openPick;
 $('#pick').addEventListener('click', e => {
@@ -1859,6 +1938,7 @@ $('#pick').addEventListener('click', e => {
   else if (b.dataset.pkmood) { PK.mood = b.dataset.pkmood; PK.shown.clear(); paintPick(); }
   else if (b.id === 'pkUnseen') { PK.unseen = !PK.unseen; PK.shown.clear(); paintPick(); }
   else if (b.id === 'pkGo') pickRoll();
+  else if (b.id === 'pkSurp') pickSurprise();
   else if (b.id === 'duoOpen') openDuo();
   else if (b.dataset.id || b.dataset.show) $('#pick').classList.remove('on');
 });
@@ -2136,6 +2216,259 @@ function preloadNext() {
 function applySpoil() { document.body.classList.toggle('nospoil', !!store.get('spoil', false)); }
 applySpoil();
 
+
+// =====================================================================
+// Calendar, badges, monthly challenge, yearly retrospective
+// =====================================================================
+const dayKey = ts => new Date(ts).toISOString().slice(0, 10);
+const MONTHS_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+function watchedOn() {
+  const m = {};
+  for (const [p, ts] of Object.entries(D.watched || {})) if (typeof ts === 'number') (m[dayKey(ts)] = m[dayKey(ts)] || []).push(p);
+  return m;
+}
+function calHtml() {
+  const st = D.stats, wk = 26, end = new Date(); end.setHours(0, 0, 0, 0);
+  const dow = (end.getDay() + 6) % 7, start = new Date(end.getTime() - ((wk - 1) * 7 + dow) * 864e5), wd = watchedOn();
+  let cells = '', labels = '', lastM = -1;
+  for (let c = 0; c < wk; c++) {
+    const d0 = new Date(start.getTime() + c * 7 * 864e5);
+    labels += '<span style="grid-column:' + (c + 1) + '">' + (d0.getMonth() !== lastM ? ['janv', 'févr', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'][d0.getMonth()] : '') + '</span>'; lastM = d0.getMonth();
+    for (let r = 0; r < 7; r++) {
+      const d = new Date(start.getTime() + (c * 7 + r) * 864e5); if (d > end) { cells += '<i class="x"></i>'; continue; }
+      const k = dayKey(d.getTime() + 12 * 3600e3), n = (wd[k] || []).length, sec = Math.max((st.days || {})[k] || 0, n * 3600);
+      const l = !sec ? 0 : sec < 1800 ? 1 : sec < 5400 ? 2 : sec < 10800 ? 3 : 4;
+      cells += '<button class="cd" data-l="' + l + '" data-cal="' + k + '" aria-label="' + esc(d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) + ' : ' + (n ? n + ' titre' + (n > 1 ? 's' : '') + ' vu' + (n > 1 ? 's' : '') : l ? 'séance' : 'rien')) + '" title="' + esc(d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + (sec ? ' : ' + Math.round(sec / 60) + ' min' : '')) + '"></button>';
+    }
+  }
+  return '<div class="cal"><div class="calm" style="grid-template-columns:repeat(' + wk + ',var(--c))">' + labels + '</div><div class="calg" style="grid-template-columns:repeat(' + wk + ',var(--c))">' + cells + '</div></div><p class="src" id="calDay">Touche un jour pour voir ce que tu as regardé.</p>';
+}
+function calShow(k) {
+  const l = (watchedOn()[k] || []).map(p => films.find(f => f.path === p)).filter(Boolean);
+  const seen = Object.entries(D.seen || {}).filter(([, ts]) => dayKey(ts) === k).map(([p]) => films.find(f => f.path === p)).filter(f => f && !l.includes(f));
+  const nm = f => f.ep ? T(f) + ' ' + epCode(f) : T(f);
+  $('#calDay').innerHTML = '<b>' + esc(new Date(k + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })) + '</b> : ' + (l.length ? 'vu : ' + l.map(f => '<button class="plink" data-id="' + esc(f.id) + '">' + esc(nm(f)) + '</button>').join(', ') : 'rien de terminé') + (seen.length ? ' · ouvert : ' + seen.slice(0, 6).map(f => esc(nm(f))).join(', ') : '');
+}
+const BIC = {
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  flame: '<path d="M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-6 1-9z"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
+  trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4v1a3 3 0 0 0 4 3M16 6h4v1a3 3 0 0 1-4 3M12 13v4M8 20h8M10 17h4"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
+  pen: '<path d="M4 20l1-4 11-11 3 3L8 19zM14 7l3 3"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/>',
+  star: '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1"/>'
+};
+function badgeDefs() {
+  const wf = movies.filter(f => D.watched[f.path]), epsSeen = shows.flatMap(s => s.eps).filter(e => D.watched[e.path]).length;
+  const hours = (D.stats.time || 0) / 3600;
+  const showsDone = shows.filter(s => s.eps.length >= 3 && s.eps.every(e => D.watched[e.path])).length;
+  const col = new Map(); for (const f of movies) { const m = meta(f); if (m && m.collection) { const c = col.get(m.collection.id) || []; c.push(f); col.set(m.collection.id, c); } }
+  const sagasDone = [...col.values()].filter(l => l.length >= 2 && l.every(f => D.watched[f.path])).length;
+  const gset = new Set(); for (const f of wf) for (const g of ((meta(f) || {}).genres || [])) gset.add(g);
+  const night = Object.values(D.watched).filter(ts => typeof ts === 'number' && new Date(ts).getHours() < 5).length;
+  const ds = Object.entries(D.stats.days || {}).filter(([, v]) => v >= 600).map(([d]) => d).sort(); let best = 0, run = 0, prev = 0;
+  for (const d of ds) { const t = new Date(d).getTime(); run = prev && Math.round((t - prev) / 864e5) === 1 ? run + 1 : 1; best = Math.max(best, run); prev = t; }
+  const ratings = Object.keys(D.ratings || {}).length;
+  const L = (id, ic, title, desc, cur, goal) => ({ id, ic, title, desc, cur, goal });
+  return [
+    L('f1', 'film', 'Première séance', 'Terminer un film', wf.length, 1),
+    L('f10', 'film', 'Cinéphile', 'Terminer 10 films', wf.length, 10),
+    L('f50', 'trophy', 'Grand écran', 'Terminer 50 films', wf.length, 50),
+    L('f100', 'trophy', 'Légende du canapé', 'Terminer 100 films', wf.length, 100),
+    L('h24', 'clock', 'Marathonien', 'Regarder 24 h dans Blush', hours, 24),
+    L('h100', 'clock', 'Accro', 'Regarder 100 h dans Blush', hours, 100),
+    L('serie', 'layers', 'Série bouclée', 'Voir tous les épisodes d’une série', showsDone, 1),
+    L('saga', 'layers', 'Saga complète', 'Voir tous les films d’une saga', sagasDone, 1),
+    L('genres', 'compass', 'Curieux', 'Voir des films de 8 genres différents', gset.size, 8),
+    L('night', 'moon', 'Oiseau de nuit', 'Terminer 3 films après minuit', night, 3),
+    L('streak', 'flame', 'Régulier', 'Regarder 7 jours de suite', best, 7),
+    L('critic', 'pen', 'Critique', 'Noter 10 films ou séries', ratings, 10),
+    L('tags', 'tag', 'Organisé', 'Poser des tags sur 5 titres', Object.keys(D.tags || {}).length, 5),
+    L('eps50', 'star', 'Binge-watcher', 'Terminer 50 épisodes', epsSeen, 50)
+  ];
+}
+function checkBadges(silent) {
+  if (!me || !loaded || !D.badges || (!movies.length && !shows.length)) return;
+  const first = !D.badges._init; let ch = false;
+  for (const b of badgeDefs()) if (b.cur >= b.goal && !D.badges[b.id]) { D.badges[b.id] = Date.now(); ch = true; if (!first && !silent) toast('Badge débloqué : ' + b.title); }
+  if (first) { D.badges._init = 1; ch = true; }
+  if (ch) saveP('badges');
+}
+function badgesHtml() {
+  const defs = badgeDefs();
+  return '<div class="badges">' + defs.map(b => { const ok = b.cur >= b.goal || !!D.badges[b.id], pc = Math.min(100, b.cur / b.goal * 100), fmt = v => Math.floor(v * 10) / 10; return '<div class="bdg' + (ok ? ' on' : '') + '" title="' + esc(b.desc) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + BIC[b.ic] + '</svg><b>' + esc(b.title) + '</b><span>' + esc(b.desc) + '</span><i><u style="width:' + pc + '%"></u></i><small>' + (ok ? 'Débloqué' + (D.badges[b.id] > 1e12 ? ' le ' + new Date(D.badges[b.id]).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : '') : String(fmt(b.cur)).replace('.', ',') + ' / ' + b.goal) + '</small></div>'; }).join('') + '</div>';
+}
+function challengeHtml() {
+  const now = new Date(), mk = now.toISOString().slice(0, 7), goal = 4;
+  const n = movies.filter(f => D.watched[f.path] && dayKey(D.watched[f.path]).slice(0, 7) === mk).length;
+  return '<div class="chal"><div><h2 class="sh" style="margin:0">Défi de ' + MONTHS_FR[now.getMonth()] + '</h2><p class="src" style="margin:4px 0 0">Terminer ' + goal + ' films ce mois-ci</p></div><div class="chbar"><i style="width:' + Math.min(100, n / goal * 100) + '%"></i></div><b>' + Math.min(n, goal) + ' / ' + goal + (n >= goal ? ' · réussi' : '') + '</b></div>';
+}
+$('#rows').addEventListener('click', e => { const c = e.target.closest('[data-cal]'); if (c) calShow(c.dataset.cal); });
+
+// --- retrospective, shown as a short story
+const WR = { y: 0, i: 0, slides: [], t: 0 };
+function wrapData(y) {
+  const items = []; for (const [p, ts] of Object.entries(D.watched || {})) if (typeof ts === 'number' && new Date(ts).getFullYear() === y) { const f = films.find(x => x.path === p); if (f) items.push({ f, ts }); }
+  const fl = items.filter(x => !x.f.ep), ep = items.filter(x => x.f.ep);
+  const mins = items.reduce((s, x) => s + (runtimeOf(x.f) || (x.f.ep ? 42 : 100)), 0);
+  const tracked = Object.entries(D.stats.months || {}).filter(([m]) => m.startsWith(String(y))).reduce((s, [, v]) => s + v, 0) / 60;
+  const gc = {}; for (const x of fl) for (const g of ((meta(x.f) || {}).genres || [])) gc[g] = (gc[g] || 0) + 1;
+  const genres = Object.entries(gc).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  const fav = fl.slice().sort((a, b) => ((D.ratings['f:' + b.f.path] || 0) * 10 + ((D.stats.plays || {})[b.f.path] || 0)) - ((D.ratings['f:' + a.f.path] || 0) * 10 + ((D.stats.plays || {})[a.f.path] || 0)))[0];
+  const mc = Array(12).fill(0); for (const x of items) mc[new Date(x.ts).getMonth()]++;
+  const bm = mc.indexOf(Math.max(...mc)), dc = {}; for (const x of items) { const k = dayKey(x.ts); dc[k] = (dc[k] || 0) + 1; }
+  const bd = Object.entries(dc).sort((a, b) => b[1] - a[1])[0];
+  const hrs = D.stats.hours || {}, hk = Object.keys(hrs).sort((a, b) => hrs[b] - hrs[a])[0];
+  const badgesY = Object.entries(D.badges || {}).filter(([k, ts]) => k !== '_init' && ts > 1e12 && new Date(ts).getFullYear() === y).length;
+  return { y, n: items.length, films: fl.length, eps: ep.length, hours: Math.max(mins, tracked) / 60, genres, fav, bm: mc[bm] ? MONTHS_FR[bm] : '', bmN: mc[bm], bd, hk: hk != null ? Number(hk) : null, badgesY };
+}
+function wrapSlides(d) {
+  const big = (v, u) => '<p class="wbig"><span data-count="' + v + '">0</span>' + (u ? '<small>' + esc(u) + '</small>' : '') + '</p>';
+  if (!d.n) return ['<p class="wk">' + d.y + '</p><h2>Pas encore assez de séances</h2><p class="wt">Termine quelques films et reviens voir ton année.</p>'];
+  const s = [];
+  s.push('<p class="wk">Ton année Blush</p><h2 class="wbigy">' + d.y + '</h2><p class="wt">' + esc((me && me.name) || '') + ', voici ce que tu as regardé.</p>');
+  s.push('<p class="wk">Tu as passé</p>' + big(Math.round(d.hours), 'heures devant ton écran') + '<p class="wt">' + d.films + ' film' + (d.films > 1 ? 's' : '') + (d.eps ? ' et ' + d.eps + ' épisode' + (d.eps > 1 ? 's' : '') : '') + ' terminé' + (d.n > 1 ? 's' : '') + '.</p>');
+  if (d.genres.length) s.push('<p class="wk">Tes genres</p><h2>' + esc(d.genres[0][0]) + ' en tête</h2><div class="wgen">' + d.genres.map(([g, n]) => '<div><span>' + esc(g) + '</span><i style="width:' + (n / d.genres[0][1] * 100) + '%"></i><b>' + n + '</b></div>').join('') + '</div>');
+  if (d.fav) { const im = cardImg(d.fav.f); s.push('<p class="wk">Ton film de l’année</p>' + (im ? '<img class="wposter" alt="" src="' + esc(im) + '">' : '') + '<h2>' + esc(T(d.fav.f)) + '</h2>' + (D.ratings['f:' + d.fav.f.path] ? '<p class="wt">Tu lui as mis ' + D.ratings['f:' + d.fav.f.path] + ' / 5.</p>' : '')); }
+  s.push('<p class="wk">Ton rythme</p><h2>' + (d.bm ? 'Un gros ' + esc(d.bm) + ' : ' + d.bmN + ' titre' + (d.bmN > 1 ? 's' : '') : 'Régulier') + '</h2>' + (d.bd && d.bd[1] > 1 ? '<p class="wt">Ta plus grosse journée : ' + d.bd[1] + ' titres le ' + esc(new Date(d.bd[0] + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })) + '.</p>' : '') + (d.hk != null ? '<p class="wt">Tu lances le plus souvent ton film vers ' + d.hk + ' h.</p>' : ''));
+  if (d.badgesY) s.push('<p class="wk">Tes trophées</p>' + big(d.badgesY, 'badge' + (d.badgesY > 1 ? 's' : '') + ' débloqué' + (d.badgesY > 1 ? 's' : '')));
+  s.push('<p class="wk">Merci</p><h2>À l’année prochaine</h2><p class="wt">Bon visionnage.</p><div class="acts" style="justify-content:center"><button class="btn pri" data-close>Fermer</button></div>');
+  return s;
+}
+function wrapShow(i) {
+  WR.i = Math.max(0, Math.min(WR.slides.length - 1, i));
+  const el = $('#wSlide'); el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; el.className = 'wslide w' + (WR.i % 5); el.innerHTML = WR.slides[WR.i];
+  $('#wBars').innerHTML = WR.slides.map((_, k) => '<i class="' + (k < WR.i ? 'done' : k === WR.i ? 'on' : '') + '"></i>').join('');
+  el.querySelectorAll('[data-count]').forEach(c => { const to = Number(c.dataset.count), t0 = performance.now(); const f = t => { const p = Math.min(1, (t - t0) / 1000); c.textContent = Math.round(to * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+  clearTimeout(WR.t); if (WR.i < WR.slides.length - 1) WR.t = setTimeout(() => wrapShow(WR.i + 1), 7000);
+}
+function openWrap(y) { closeAll(); WR.y = y; WR.slides = wrapSlides(wrapData(y)); $('#wrap').classList.add('on'); wrapShow(0); }
+$('#wPrev').onclick = () => wrapShow(WR.i - 1);
+$('#wNext').onclick = () => wrapShow(WR.i + 1);
+document.addEventListener('keydown', e => { if (!$('#wrap').classList.contains('on')) return; if (e.key === 'ArrowRight') wrapShow(WR.i + 1); else if (e.key === 'ArrowLeft') wrapShow(WR.i - 1); });
+new MutationObserver(() => { if (!$('#wrap').classList.contains('on')) clearTimeout(WR.t); }).observe($('#wrap'), { attributes: true, attributeFilter: ['class'] });
+function wrapPromo() {
+  const now = new Date(), y = now.getMonth() === 11 ? now.getFullYear() : now.getMonth() === 0 ? now.getFullYear() - 1 : 0; if (!y) return '';
+  return wrapData(y).n ? '<section class="row"><div class="rh"><button class="btn pri" data-wrap="' + y + '">Ta rétrospective ' + y + ' est prête</button></div></section>' : '';
+}
+
+
+// =====================================================================
+// Library care (desktop), film requests, subtitle search
+// =====================================================================
+const rel = (f, d) => f.path.slice(d.length).replace(/^[\\/]+/, '');
+const nameOf = f => f.ep ? T(f) + ' ' + epCode(f) : T(f);
+function careHtml(disks) {
+  const gb = n => fmtSize(n), total = films.reduce((s, f) => s + (f.size || 0), 0);
+  const seen = new Set(), dk = disks.filter(d => d.total && !seen.has(d.total + ':' + d.free) && seen.add(d.total + ':' + d.free));
+  const gauges = dk.map(d => {
+    const mine = films.filter(f => f.path.toLowerCase().startsWith(d.dir.toLowerCase())).reduce((s, f) => s + (f.size || 0), 0), other = Math.max(0, d.total - d.free - mine);
+    return '<div class="gauge"><div class="gbar"><i style="width:' + (mine / d.total * 100) + '%"></i><u style="width:' + (other / d.total * 100) + '%"></u></div><p class="gtx"><b>' + gb(d.free) + '</b> libres sur ' + gb(d.total) + ' · films : ' + gb(mine) + ' <span>(' + esc(d.dir) + ')</span></p></div>';
+  }).join('') || '<p class="meta">Espace disque indisponible.</p>';
+  const big = films.slice().sort((a, b) => b.size - a.size).slice(0, 8);
+  const rev = f => '<button class="btn sec sm" data-carerev="' + esc(f.path) + '">Afficher</button>';
+  const folders = {};
+  for (const f of films) { const d = dirs.find(x => f.path.toLowerCase().startsWith(x.toLowerCase())) || ''; const parts = rel(f, d).split(/[\\/]/); const k = parts.length > 1 ? parts[0] : '(à la racine)'; const o = folders[k] || (folders[k] = { n: 0, size: 0 }); o.n++; o.size += f.size || 0; }
+  const fl = Object.entries(folders).sort((a, b) => b[1].size - a[1].size).slice(0, 8), fmax = fl.length ? fl[0][1].size : 1;
+  // duplicates
+  const dupM = movies.filter(m => m.versions), eg = {};
+  for (const f of films) if (f.ep) (eg[f.ep.key + '|' + f.ep.s + '|' + f.ep.e] = eg[f.ep.key + '|' + f.ep.s + '|' + f.ep.e] || []).push(f);
+  const dupE = Object.values(eg).filter(l => l.length > 1);
+  const ver = f => '<li><span>' + esc([f.probe && f.probe.height ? f.probe.height + 'p' : '', f.name.split('.').pop().toUpperCase(), gb(f.size)].filter(Boolean).join(' · ')) + '</span>' + rev(f) + '</li>';
+  const saving = dupM.reduce((s, m) => s + m.versions.reduce((a, v) => a + v.size, 0) - Math.max(...m.versions.map(v => v.size)), 0) + dupE.reduce((s, l) => s + l.reduce((a, v) => a + v.size, 0) - Math.max(...l.map(v => v.size)), 0);
+  // health
+  const mv = movies, noMeta = mv.filter(f => !meta(f)), noPoster = mv.filter(f => !f.poster && !(meta(f) || {}).poster), noSubs = mv.filter(f => f.probe && !(f.extSubs || []).length && !((f.probe.subs || []).length)), conv = films.filter(f => f.probe && !f.probe.direct), unprobed = films.filter(f => !f.probe);
+  const bad = new Set([...noMeta, ...noPoster, ...unprobed.filter(f => !f.ep)].map(f => f.path)), score = mv.length ? Math.round((mv.length - [...bad].filter(p => mv.some(m => m.path === p)).length) / mv.length * 100) : 100;
+  const det = (title, list, hint) => list.length ? '<details><summary>' + title + ' <b>' + list.length + '</b></summary>' + (hint ? '<p class="meta">' + hint + '</p>' : '') + '<ul class="carelist">' + list.slice(0, 30).map(f => '<li><button class="plink" data-careopen="' + esc(f.id) + '">' + esc(nameOf(f)) + '</button>' + rev(f) + '</li>').join('') + (list.length > 30 ? '<li class="meta">… et ' + (list.length - 30) + ' autres</li>' : '') + '</ul></details>' : '<p class="carok">' + title + ' : rien à signaler</p>';
+  return '<h4>Espace disque</h4>' + gauges + '<p class="meta">' + films.length + ' fichiers, ' + gb(total) + ' au total.</p>' +
+    '<h4>Les plus gros fichiers</h4><ul class="carelist">' + big.map(f => '<li><button class="plink" data-careopen="' + esc(f.id) + '">' + esc(nameOf(f)) + '</button><span>' + gb(f.size) + '</span>' + rev(f) + '</li>').join('') + '</ul>' +
+    '<h4>Par dossier</h4>' + fl.map(([k, o]) => '<div class="foldrow"><span>' + esc(k) + ' <em>' + o.n + '</em></span><div><i style="width:' + (o.size / fmax * 100) + '%"></i></div><b>' + gb(o.size) + '</b></div>').join('') +
+    '<h4>Doublons et versions</h4>' + ((dupM.length || dupE.length) ? '<p class="meta">Garder la meilleure version libérerait environ <b>' + gb(saving) + '</b>. Blush ne supprime jamais rien : tu choisis dans le dossier.</p>' + dupM.map(m => '<div class="dupg"><b>' + esc(T(m)) + '</b><ul class="carelist">' + m.versions.map(ver).join('') + '</ul></div>').join('') + dupE.map(l => '<div class="dupg"><b>' + esc(nameOf(l[0])) + '</b><ul class="carelist">' + l.map(ver).join('') + '</ul></div>').join('') : '<p class="carok">Aucun doublon détecté</p>') +
+    '<h4>Santé de la bibliothèque</h4><div class="scorerow"><p class="score">' + score + ' %</p><p class="meta">des films sont complets (fiche, affiche, analyse).</p></div>' +
+    det('Sans fiche TMDB', noMeta, 'Ouvre le film puis « Corriger le film » pour choisir la bonne fiche.') + det('Sans affiche', noPoster) + det('Sans sous-titres', noSubs, 'Ni fichier .srt à côté, ni piste intégrée.') + det('Lecture avec conversion', conv, 'Audio (AC3, DTS…) ou vidéo convertis à la volée : ça marche, mais consomme du processeur.') + det('Pas encore analysés', unprobed);
+}
+async function openCare() {
+  closeAll(); $('#care').classList.add('on'); $('#careBody').innerHTML = '<p class="meta">Analyse…</p>';
+  let disks = []; try { disks = await desk.diskInfo(); } catch (e) {}
+  $('#careBody').innerHTML = careHtml(disks);
+}
+$('#careOpen').onclick = () => { if (desk) openCare(); };
+$('#care').addEventListener('click', e => {
+  const rv = e.target.closest('[data-carerev]'); if (rv) { desk.reveal(rv.dataset.carerev); return; }
+  const op = e.target.closest('[data-careopen]'); if (op) { const f = films.find(x => x.id === op.dataset.careopen); if (f) { closeAll(); if (f.ep) openShow(f.ep.key); else openDetail(f); } }
+});
+
+// --- film requests
+const RQ = { list: [], admin: false, found: [] };
+const RQ_ST = { pending: 'En attente', added: 'Ajouté', declined: 'Refusé' };
+async function loadRequests() {
+  if (!me || !api.requestList) return;
+  try { const r = await api.requestList(me.id, token); RQ.list = r.list; RQ.admin = r.admin; if ($('#reqs').classList.contains('on')) paintRequests(); } catch (e) {}
+}
+async function ackRequests() {
+  if (!me || !api.requestAck || !loaded) return;
+  try { const l = await api.requestAck(me.id, token); if (l && l.length) toast(l.length === 1 ? 'Ta demande est arrivée : ' + l[0].title : l.length + ' de tes demandes sont arrivées'); } catch (e) {}
+}
+function paintRequests() {
+  const tm = ts => new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  $('#rqList').innerHTML = RQ.list.length ? RQ.list.map(r => '<div class="rqrow ' + r.status + '">' + (r.poster ? '<img alt="" src="' + esc(r.poster) + '">' : '<div class="ph"></div>') + '<div class="rqi"><b>' + esc(r.title) + (r.year ? ' (' + esc(r.year) + ')' : '') + '</b><span>' + esc(r.name) + ' · ' + tm(r.at) + '</span></div><span class="rqst">' + RQ_ST[r.status] + '</span><div class="rqact">' +
+    (r.status === 'added' && r.filmId && films.some(f => f.id === r.filmId) ? '<button class="btn sec sm" data-rqopen="' + esc(r.filmId) + '">Ouvrir</button>' : '') +
+    (RQ.admin && r.status === 'pending' ? '<button class="btn sec sm" data-rqset="added" data-rid="' + r.id + '">Ajouté</button><button class="btn sec sm" data-rqset="declined" data-rid="' + r.id + '">Refuser</button>' : '') +
+    (RQ.admin && r.status !== 'pending' ? '<button class="btn sec sm" data-rqset="pending" data-rid="' + r.id + '">Rouvrir</button>' : '') +
+    (r.mine || RQ.admin ? '<button class="btn sec sm" data-rqdel data-rid="' + r.id + '">Retirer</button>' : '') + '</div></div>').join('') : '<p class="meta">Aucune demande pour l’instant.</p>';
+}
+function paintFound() {
+  const have = new Set(Object.values(metas).filter(m => m && !m.episode && m.tmdbId).map(m => m.tmdbId)), pend = new Set(RQ.list.filter(r => r.status === 'pending').map(r => r.tmdbId));
+  $('#rqRes').innerHTML = RQ.found.length ? RQ.found.map((r, i) => { const tag = have.has(r.id) ? 'déjà dans Blush' : pend.has(r.id) ? 'déjà demandé' : ''; return '<button data-rqadd="' + i + '"' + (tag ? ' disabled style="opacity:.5"' : '') + '>' + (r.poster ? '<img alt="" src="' + esc(r.poster) + '">' : '<div class="ph"></div>') + '<p>' + esc(r.title) + (r.year ? ' (' + esc(r.year) + ')' : '') + (tag ? '<br><em>' + tag + '</em>' : '') + '</p></button>'; }).join('') : '<p class="meta">Aucun résultat.</p>';
+}
+async function rqSearch() {
+  const q = $('#rqQ').value.trim(); if (q.length < 2) return;
+  $('#rqRes').innerHTML = '<p class="meta">Recherche…</p>';
+  try { RQ.found = await api.tmdbSearch(q); } catch (e) { $('#rqRes').innerHTML = '<p class="meta">Recherche impossible (connexion ou clé TMDB).</p>'; return; }
+  paintFound();
+}
+async function openRequests(q) {
+  closeAll(); $('#reqs').classList.add('on'); $('#rqRes').innerHTML = ''; RQ.found = []; $('#rqQ').value = q || '';
+  await loadRequests(); paintRequests(); if (q) rqSearch();
+}
+$('#reqOpen').onclick = () => openRequests();
+$('#rqGo').onclick = rqSearch;
+$('#rqQ').addEventListener('keydown', e => { if (e.key === 'Enter') rqSearch(); });
+$('#reqs').addEventListener('click', async e => {
+  const add = e.target.closest('[data-rqadd]'), st = e.target.closest('[data-rqset]'), del = e.target.closest('[data-rqdel]'), op = e.target.closest('[data-rqopen]');
+  try {
+    if (add && !add.disabled) { const it = RQ.found[Number(add.dataset.rqadd)]; const r = await api.requestAdd(me.id, token, { tmdbId: it.id, title: it.title, year: it.year, poster: it.poster }); toast(r.have ? 'Déjà dans la bibliothèque' : r.dup ? 'Déjà demandé' : 'Demande envoyée'); await loadRequests(); paintRequests(); paintFound(); }
+    else if (st) { await api.requestSet(me.id, token, st.dataset.rid, st.dataset.rqset); await loadRequests(); paintRequests(); }
+    else if (del) { await api.requestDelete(me.id, token, del.dataset.rid); await loadRequests(); paintRequests(); paintFound(); }
+    else if (op) { const f = films.find(x => x.id === op.dataset.rqopen); if (f) { closeAll(); openDetail(f); } }
+  } catch (err) { toast(err.message || 'Action impossible'); }
+});
+if (desk) {
+  desk.on('requests-changed', () => { loadRequests(); ackRequests(); });
+  desk.on('open-requests', () => openRequests());
+  desk.on('open-film', id => { const f = films.find(x => x.id === id); if (f) { closeAll(); if (f.ep) openShow(f.ep.key); else openDetail(f); } });
+}
+
+// --- subtitle search
+let subSeq = 0;
+async function subSearchRun(q) {
+  const seq = ++subSeq; let l;
+  try { l = await api.subSearch(q); } catch (e) { return; }
+  if (seq !== subSeq || query !== q) return;
+  const box = $('#subHits'); if (!box) return;
+  const vis = f => f.ep ? !!showOf(f.ep.key) : movies.includes(f.rep || f), nq = noAcc(q).trim();
+  const rows = l.map(h => ({ h, f: films.find(x => x.id === h.id) })).filter(x => x.f && vis(x.f));
+  if (!rows.length) return;
+  box.innerHTML = '<h2 class="sh" style="margin:26px max(3vw,20px) 10px">Dans les sous-titres</h2><div class="subhits">' + rows.map(({ h, f }) => {
+    const i = noAcc(h.text).indexOf(nq), tx = i < 0 ? esc(h.text) : esc(h.text.slice(0, i)) + '<mark>' + esc(h.text.slice(i, i + nq.length)) + '</mark>' + esc(h.text.slice(i + nq.length));
+    return '<button data-bkopen="' + esc(f.id) + '" data-t="' + h.t.toFixed(1) + '"><b>' + esc(nameOf(f)) + '</b><i>' + fmtTime(h.t) + '</i><span>« ' + tx + ' »</span></button>';
+  }).join('') + '</div>';
+}
+$('#rows').addEventListener('click', e => { if (e.target.closest('[data-rqfrom]')) openRequests(query); });
+
 // =====================================================================
 // Global events
 // =====================================================================
@@ -2152,6 +2485,41 @@ document.addEventListener('click', async e => {
     if (D.list[k]) { delete D.list[k]; toast('Retiré de Ma liste'); } else { D.list[k] = Date.now(); toast('Ajouté à Ma liste'); }
     saveP('list'); ml.innerHTML = D.list[k] ? ICON.check : ICON.plus; scheduleRender(); return;
   }
+  const wb = e.target.closest('[data-wrap]'); if (wb) { openWrap(Number(wb.dataset.wrap)); return; }
+  const tq = e.target.closest('[data-tagq]');
+  if (tq) { const t = tq.dataset.tagq; closeAll(); $('#q').value = t; query = t; setView('home'); render(); return; }
+  const td = e.target.closest('[data-tagdel]');
+  if (td) { const k = td.dataset.k; D.tags[k] = (D.tags[k] || []).filter(x => x !== td.dataset.tagdel); if (!D.tags[k].length) delete D.tags[k]; saveP('tags'); const b = td.closest('[data-pblock]'); if (b) b.outerHTML = privBlock(k); return; }
+  const sn = e.target.closest('[data-seen]');
+  if (sn) {
+    const sh = showOf(sn.dataset.skey), cs = Number(sn.dataset.s); if (!sh) return;
+    const list = sn.dataset.seen === 'season' ? sh.eps.filter(x => x.ep.s === cs) : sh.eps, done = list.every(x => D.watched[x.path]), now = Date.now();
+    list.forEach((x, i) => { if (done) delete D.watched[x.path]; else { D.watched[x.path] = now - (list.length - i); delete progress[x.id]; } });
+    saveP('watched'); saveP('progress'); scheduleRender(); checkBadges();
+    const st = $('#sheet').scrollTop; openShow(sn.dataset.skey, cs); $('#sheet').scrollTop = st;
+    toast(done ? 'Marqué comme non vu' : (sn.dataset.seen === 'season' ? 'Saison ' + cs + ' marquée comme vue' : 'Série marquée comme vue')); return;
+  }
+  const sf = e.target.closest('[data-sessform]');
+  if (sf) { const f = $('#sessForm'); if (f) { f.hidden = !f.hidden; if (!f.hidden && !$('#sessAt').value) sessPreset('tonight'); } return; }
+  const sq = e.target.closest('[data-sessq]'); if (sq) { sessPreset(sq.dataset.sessq); return; }
+  const sg = e.target.closest('[data-sessgo]');
+  if (sg) {
+    const at = new Date($('#sessAt').value).getTime();
+    if (!at || at < Date.now() - 60000) { toast('Choisis une date dans le futur'); return; }
+    D.sessions = (D.sessions || []).concat({ id: 'x' + Date.now().toString(36), key: sg.dataset.sessgo, at }); saveP('sessions');
+    $('#sessForm').hidden = true; toast('Séance programmée : ' + sessWhen(at)); scheduleRender(); return;
+  }
+  const sc = e.target.closest('[data-sesscal]');
+  if (sc) {
+    const at = new Date($('#sessAt').value).getTime(); if (!at) { toast('Choisis d’abord une date'); return; }
+    const it = keyItem(sc.dataset.sesscal), rt = it && !it.eps ? runtimeOf(it) : 0, end = at + (rt || 120) * 60000, fmt = t => { const d = new Date(t), z = n => String(n).padStart(2, '0'); return d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + 'T' + z(d.getHours()) + z(d.getMinutes()) + '00'; };
+    const url = 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + enc('Séance Blush : ' + (it ? (it.eps ? showTitle(it) : T(it)) : 'film')) + '&dates=' + fmt(at) + '/' + fmt(end) + '&details=' + enc('Lancer Blush et profiter de la séance.');
+    if (desk) desk.openUrl(url); else window.open(url, '_blank', 'noopener'); return;
+  }
+  const sd = e.target.closest('[data-sessdel]');
+  if (sd) { D.sessions = (D.sessions || []).filter(x => x.id !== sd.dataset.sessdel); saveP('sessions'); scheduleRender(); return; }
+  const so = e.target.closest('[data-sessopen]');
+  if (so) { const it = keyItem(so.dataset.sessopen); if (it) { if (it.eps) openShow(it.key); else openDetail(it); } return; }
   const qb = e.target.closest('[data-queue]');
   if (qb) {
     const k = qb.dataset.queue; D.queue = D.queue || [];

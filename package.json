@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {
@@ -64,5 +64,5 @@
     "multicast-dns": "^7.2.5",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Blush 3.4.0 : nouveau look. Thème clair, taille des affiches (compact, normal, grand), affiches qui s’inclinent au survol, fiche qui s’ouvre depuis l’affiche avec effet de profondeur, mode cinéma dans le lecteur (interface plus discrète), écran de veille avec les fonds de tes films, décor de saison (neige en décembre, cœurs autour du 14 février, Halloween), animation du logo au lancement et squelettes de chargement. Tout se règle dans Réglages, section Affichage."
+  "releaseNotes": "Blush 3.5.0 : le lecteur gagne en confort. Signets avec note (touche B, repères sur la barre, liste dans la fiche du film), file d’attente « À suivre » lancée automatiquement à la fin d’un film, mini-lecteur flottant déplaçable pour parcourir la bibliothèque en regardant (touche I), capture d’écran (touche C) et carte de citation avec la réplique affichée, enregistrées dans Images > Blush, entracte avec compte à rebours, mode nuit (voix claires, explosions adoucies), option anti-spoiler dans Réglages et préchargement de l’épisode suivant."
 }

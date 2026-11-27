@@ -82,6 +82,7 @@
     <div class="toggle-row"><button class="switch" data-local="light" role="switch" aria-checked="false"><i></i></button><span>Thème clair</span></div>
     <label>Taille des affiches</label>
     <div class="seg" id="cardSize"><button data-cs="0.8">Compact</button><button data-cs="1">Normal</button><button data-cs="1.25">Grand</button></div>
+    <div class="toggle-row"><button class="switch" data-local="spoil" role="switch" aria-checked="false"><i></i></button><span>Anti-spoiler : flouter les résumés et images des épisodes pas encore vus</span></div>
     <div class="toggle-row"><button class="switch" data-local="tilt" role="switch" aria-checked="true"><i></i></button><span>Affiches inclinées au survol</span></div>
     <div class="toggle-row"><button class="switch" data-local="saver" role="switch" aria-checked="true"><i></i></button><span>Écran de veille avec les fonds de tes films (après 5 min d’inactivité)</span></div>
     <div class="toggle-row"><button class="switch" data-local="fx" role="switch" aria-checked="true"><i></i></button><span>Décor de saison (neige en décembre, cœurs en février, Halloween)</span></div>
@@ -178,22 +179,28 @@
     <button class="icon" id="pBack" aria-label="Retour"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
     <div><p class="ptitle" id="pTitle"></p><p class="psub" id="pSub"></p></div>
     <span class="party-badge" id="partyBadge" hidden>Watch party</span>
+    <button class="icon pminibtn" id="pMini" aria-label="Réduire en mini-lecteur" title="Mini-lecteur (I)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="11" y="12" width="8" height="6" rx="1.2" fill="currentColor" stroke="none"/></svg></button>
   </div>
+  <div class="mbar" id="mbar"><button id="mPlay" aria-label="Lecture / pause"></button><button id="mExp" aria-label="Agrandir"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button><button id="mClose" aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="pbreak" id="pBreak" hidden><div><p class="bk1">Entracte</p><p class="bk2" id="brkTx">5:00</p><p class="bk3" id="brkAt"></p><button class="btn pri" id="brkGo">Reprendre maintenant</button></div></div>
   <button class="skip" id="pSkip" hidden></button>
   <div class="pmsg" id="pMsg" hidden><p id="pMsgTx"></p><div class="acts"><button class="btn pri desk-only" id="pExt">Ouvrir avec mon lecteur</button><button class="btn sec" id="pMsgClose">Fermer</button></div></div>
   <div class="pmenu" id="pCastMenu" hidden><div><h4>Diffuser sur</h4><div id="mCast"></div><div class="pickrow mini"><input id="castIp" class="field" placeholder="Adresse IP du Chromecast" inputmode="decimal"><button class="btn sec" id="castAdd">Ajouter</button></div></div></div>
   <div class="castov" id="castOv" hidden><div class="cbg" id="castBg"></div><div class="cin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6"/><path d="M3 13a6 6 0 0 1 6 6M3 16.5A2.5 2.5 0 0 1 5.5 19"/><circle cx="3.5" cy="19" r=".8" fill="currentColor"/></svg><p>Lecture sur</p><h3 id="castName"></h3><button class="btn sec" id="castStop">Arrêter la diffusion</button></div></div>
   <div class="pmenu" id="pMenu" hidden><div><h4>Langue</h4><div id="mAudio"></div></div><div><h4>Sous-titres</h4><div id="mSubs"></div><div id="mOs"></div></div></div>
+  <div class="pmenu" id="pMarks" hidden><div style="grid-column:1/-1"><h4>Signets</h4><div class="pickrow mini"><input id="bkNote" class="field" maxlength="120" placeholder="Note (facultatif)" aria-label="Note du signet"><button class="btn pri sm" id="bkAdd">Poser ici</button></div><div id="bkList"></div></div></div>
   <div class="pmenu" id="pOpts" hidden>
     <div>
       <h4>Lecture</h4>
       <p class="olbl">Vitesse</p><div class="seg" id="oSpeed"></div>
       <p class="olbl">Luminosité</p><input type="range" id="oBright" min="0.6" max="1.4" step="0.05" aria-label="Luminosité">
       <div class="toggle-row"><button class="switch" id="oDialog" role="switch" aria-checked="false"><i></i></button><span>Dialogues renforcés</span></div>
+      <div class="toggle-row"><button class="switch" id="oNight" role="switch" aria-checked="false"><i></i></button><span>Mode nuit (voix claires, explosions adoucies)</span></div>
       <div class="toggle-row"><button class="switch" id="oCine" role="switch" aria-checked="false"><i></i></button><span>Mode cinéma (bords assombris, interface discrète)</span></div>
       <div class="toggle-row"><button class="switch" id="oAmb" role="switch" aria-checked="false"><i></i></button><span>Ambilight (halo de couleur)</span></div>
       <p class="olbl">Boucle de scène <b id="oLoopTx"></b></p><div class="seg"><button id="oLoopA">Début ici</button><button id="oLoopB">Fin ici</button><button id="oLoopX">Effacer</button></div>
       <p class="olbl">Décalage audio <b id="oAdTx">0 ms</b></p><div class="seg"><button id="oAdM5">−0,5 s</button><button id="oAdM1">−0,1 s</button><button id="oAd0">0</button><button id="oAdP1">+0,1 s</button><button id="oAdP5">+0,5 s</button></div>
+      <p class="olbl">Entracte</p><div class="seg" id="oBreak"><button data-brk="5">5 min</button><button data-brk="10">10 min</button><button data-brk="15">15 min</button></div>
       <p class="olbl">Mise en veille</p><div class="seg" id="oSleep"></div>
       <p class="olbl web-only">Qualité</p><div class="seg web-only" id="oQual"></div>
     </div>
@@ -205,6 +212,8 @@
       <p class="olbl">Police</p><div class="seg" id="oFont"></div>
       <p class="olbl">Position</p><div class="seg" id="oPos"></div>
       <p class="olbl">Décalage <b id="oOffTx">0,0 s</b></p><div class="seg"><button id="oOffM">−0,5 s</button><button id="oOffM1">−0,1 s</button><button id="oOff0">0</button><button id="oOffP1">+0,1 s</button><button id="oOffP">+0,5 s</button></div>
+      <h4 style="margin-top:14px">Garder un souvenir</h4>
+      <div class="seg"><button id="oSnap">Capture d’écran</button><button id="oQuote">Carte de citation</button></div>
       <h4 style="margin-top:14px">Ensemble</h4>
       <button class="btn sec" id="partyBtn">Lancer une watch party</button>
     </div>
@@ -213,7 +222,7 @@
   <div class="keys" id="keys" hidden><div class="set narrow"><h3>Raccourcis</h3><table><tbody>
     <tr><td>Espace / K</td><td>Lecture, pause</td></tr><tr><td>← →</td><td>−10 s / +10 s</td></tr><tr><td>↑ ↓</td><td>Volume</td></tr>
     <tr><td>F</td><td>Plein écran</td></tr><tr><td>M</td><td>Couper le son</td></tr><tr><td>L</td><td>Langue et sous-titres</td></tr>
-    <tr><td>P</td><td>Image dans l’image</td></tr><tr><td>&lt; &gt;</td><td>Vitesse</td></tr><tr><td>N</td><td>Passer l’intro</td></tr><tr><td>?</td><td>Cette aide</td></tr><tr><td>Échap</td><td>Retour</td></tr>
+    <tr><td>P</td><td>Image dans l’image</td></tr><tr><td>&lt; &gt;</td><td>Vitesse</td></tr><tr><td>N</td><td>Passer l’intro</td></tr><tr><td>B</td><td>Poser un signet</td></tr><tr><td>C</td><td>Capture d’écran</td></tr><tr><td>I</td><td>Mini-lecteur</td></tr><tr><td>?</td><td>Cette aide</td></tr><tr><td>Échap</td><td>Retour</td></tr>
   </tbody></table><div class="acts"><button class="btn sec" id="keysClose">Fermer</button></div></div></div>
   <div class="pbot">
     <div class="seek" id="seek"><div class="buf" id="buf"></div><div class="done" id="done"></div><div class="marks" id="marks"></div><div class="knob" id="knob"></div><div class="tip" id="tip"><div class="tipimg" id="tipImg"></div><span id="tipTx"></span></div></div>
@@ -228,6 +237,7 @@
       <button class="pb" id="pNextEp" aria-label="Épisode suivant" hidden><svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 6.2c0-.9 1-1.4 1.7-.9l8.6 5.8c.6.4.6 1.4 0 1.8l-8.6 5.8c-.7.5-1.7 0-1.7-.9z"/><rect x="17" y="5" width="2.4" height="14" rx="1"/></svg></button>
       <button class="pb" id="pCast" aria-label="Diffuser sur une télé"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6"/><path d="M3 13a6 6 0 0 1 6 6M3 16.5A2.5 2.5 0 0 1 5.5 19"/><circle cx="3.5" cy="19" r=".8" fill="currentColor"/></svg></button>
       <button class="pb" id="pPip" aria-label="Image dans l’image"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor"/></svg></button>
+      <button class="pb" id="pMark" aria-label="Signets" title="Signets (B)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></svg></button>
       <button class="pb" id="pGear" aria-label="Réglages de lecture"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
       <button class="pb wide" id="pLang" aria-label="Langue et sous-titres"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 11h4M13 11h4M7 15h7"/></svg><span>Langue et sous-titres</span></button>
       <button class="pb" id="pFull" aria-label="Plein écran"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>

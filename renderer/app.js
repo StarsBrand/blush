@@ -98,7 +98,7 @@ let films = [], metas = {}, showMetas = {}, dirs = [], sig = null, query = '', c
 let view = 'home', person = '', viewArg = '';
 let profiles = [], me = null, token = '';
 const D = {}; // current profile data
-const DEF = { progress: {}, seen: {}, watched: {}, prefs: {}, list: {}, cols: [], ratings: {}, reviews: {}, reviewAt: {}, stats: { time: 0, genres: {}, plays: {}, days: {} }, filmPrefs: {} };
+const DEF = { progress: {}, seen: {}, watched: {}, prefs: {}, list: {}, cols: [], ratings: {}, reviews: {}, reviewAt: {}, stats: { time: 0, genres: {}, plays: {}, days: {} }, filmPrefs: {}, queue: [], bookmarks: {} };
 const tokens = store.get('tokens', {});
 const saveTimers = {};
 function saveP(k) {
@@ -174,6 +174,9 @@ function buildIndex() {
 }
 const showOf = key => shows.find(s => s.key === key);
 const showTitle = s => showMeta(s.key) ? showMeta(s.key).title : s.name;
+const queueBtn = k => '<button class="btn sec" data-queue="' + esc(k) + '" aria-pressed="' + (D.queue || []).includes(k) + '">' + ((D.queue || []).includes(k) ? 'Dans la file' : 'À suivre') + '</button>';
+const bkSheet = f => { const l = bkOf(f); return l.length ? '<div class="bks"><h4>Signets</h4><div class="bkrow2">' + l.map(b => '<button data-bkopen="' + esc(f.id) + '" data-t="' + b.t + '"><b>' + fmtTime(b.t) + '</b>' + esc(b.note || 'Signet') + '</button>').join('') + '</div></div>' : ''; };
+const spoilCls = f => (!D.watched[f.path] && !progress[f.id]) ? ' sp' : '';
 function showResume(s) {
   const withP = s.eps.filter(e => progress[e.id]).sort((a, b) => progress[b.id].at - progress[a.id].at)[0];
   if (withP) return withP;
@@ -227,6 +230,21 @@ function sagaOf(f) {
 function nextOf(f) {
   if (f.ep) { const s = showOf(f.ep.key); if (!s) return null; const i = s.eps.findIndex(x => x.id === f.id); return i >= 0 && i < s.eps.length - 1 ? s.eps[i + 1] : null; }
   const s = sagaOf(f.rep || f); const i = s.findIndex(x => x.id === (f.rep || f).id); return i >= 0 && i < s.length - 1 ? s[i + 1] : null;
+}
+const keyItem = k => k.startsWith('s:') ? showOf(k.slice(2)) : movies.find(m => 'f:' + m.path === k || (m.versions || []).some(v => 'f:' + v.path === k));
+const queueItems = () => (D.queue || []).map(keyItem).filter(Boolean);
+const queueKeyOf = f => f.ep ? 's:' + f.ep.key : 'f:' + (f.rep || f).path;
+function queueDrop(f) {
+  if (!D.queue || !D.queue.length) return;
+  const ks = f.ep ? ['s:' + f.ep.key] : ['f:' + f.path, 'f:' + (f.rep || f).path, ...((f.rep || f).versions || []).map(v => 'f:' + v.path)];
+  const n = D.queue.filter(k => !ks.includes(k)); if (n.length !== D.queue.length) { D.queue = n; saveP('queue'); scheduleRender(); }
+}
+// what plays after f: next episode, otherwise what the person queued, otherwise the next film of the saga
+function nextPlay(f) {
+  nextPlay.q = false;
+  const q = () => { for (const k of D.queue || []) { const it = keyItem(k); if (!it) continue; if (it.eps) { const e = showResume(it); if (e && e.id !== f.id) { nextPlay.q = true; return e; } } else if (it.id !== f.id && it.path !== f.path) { nextPlay.q = true; return it; } } return null; };
+  if (f.ep) return nextOf(f) || q();
+  return q() || nextOf(f);
 }
 const listItems = () => Object.entries(D.list).sort((a, b) => b[1] - a[1]).map(([k]) => k.startsWith('s:') ? showOf(k.slice(2)) : movies.find(m => 'f:' + m.path === k || (m.versions || []).some(v => 'f:' + v.path === k))).filter(Boolean);
 const colItems = c => c.items.map(k => k.startsWith('s:') ? showOf(k.slice(2)) : movies.find(m => 'f:' + m.path === k || (m.versions || []).some(v => 'f:' + v.path === k))).filter(Boolean);
@@ -344,6 +362,7 @@ function renderHome() {
   const folders = [...new Set(movies.map(f => f.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
   $('#rows').innerHTML =
     row('resume', 'Continuer à regarder', resume) +
+    row('queue', 'File d’attente', queueItems()) +
     row('mylist', 'Ma liste', listItems()) +
     row('new', 'Ajoutés récemment', byAdded.slice(0, 16)) +
     recommendations().map((r, i) => row('rec' + i, 'Parce que tu as regardé ' + T(r.src), r.list)).join('') +
@@ -376,7 +395,7 @@ function renderHero(hero) {
   heroEl.innerHTML = '<div class="bd">' + art(hero, '', heroImg(hero)) + '</div><div class="tx"><p class="tag">' + (isResume ? 'Reprendre' : 'Dernier ajout') + '</p>' +
     (m && m.logo ? '<img class="logo-img" alt="' + esc(T(hero)) + '" src="' + esc(URLS.file(m.logo)) + '">' : '<h1>' + esc(T(hero)) + '</h1>') +
     '<p class="meta">' + line.map(x => String(x).startsWith('<') ? x : esc(x)).join(' · ') + '</p>' +
-    (m && m.overview ? '<p class="ov-txt">' + esc(m.overview) + '</p>' : '') +
+    (m && m.overview ? '<p class="ov-txt' + (!isResume && !isEp && !D.watched[hero.path] ? ' sp' : '') + '">' + esc(m.overview) + '</p>' : '') +
     (isResume ? '<div class="bar"><i style="width:' + p.toFixed(1) + '%"></i></div>' : '') +
     '<div class="acts"><button class="btn pri" data-play="' + esc(hero.id) + '">' + ICON.play + (isResume ? 'Reprendre' : 'Lecture') + '</button>' +
     (isEp ? '<button class="btn sec" data-show="' + esc(hero.ep.key) + '">' + ICON.info + 'La série</button>' : '<button class="btn sec" data-id="' + esc(hero.id) + '">' + ICON.info + 'Plus d’infos</button>') +
@@ -531,16 +550,18 @@ function openDetail(f) {
     '<div class="acts" style="margin-top:18px"><button class="btn pri" data-play="' + esc(f.id) + '">' + ICON.play + (p ? 'Reprendre' : 'Lecture') + '</button>' +
     (p ? '<button class="btn sec" data-act="restart">Depuis le début</button>' : '') +
     '<button class="btn sec round" data-mylist="' + esc(k) + '" title="Ma liste" aria-label="Ma liste">' + (D.list[k] ? ICON.check : ICON.plus) + '</button>' +
+    queueBtn(queueKeyOf(f)) +
     (m && m.trailer ? (desk ? '<button class="btn sec" data-act="trailer">Bande-annonce</button>' : '<a class="btn sec" target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=' + esc(m.trailer) + '">Bande-annonce</a>') : '') +
     '<button class="btn sec" data-act="watched">' + (D.watched[f.path] ? 'Marquer non vu' : 'Marquer comme vu') + '</button>' + colPicker(k) + '</div>' + endTxt +
     (f.versions ? '<div class="langs"><span>Version</span>' + f.versions.map(v => '<button data-version="' + esc(v.id) + '" aria-pressed="' + (v === f) + '">' + esc([(v.probe && v.probe.height ? v.probe.height + 'p' : ''), v.name.split('.').pop().toUpperCase(), fmtSize(v.size)].filter(Boolean).join(' · ')) + '</button>').join('') + '</div>' : '') +
     (pr && pr.audios.length > 1 ? '<div class="langs"><span>Langue</span>' + pr.audios.map(a => '<button data-alang="' + a.i + '" aria-pressed="' + (a.i === pickAudio(pr, f)) + '">' + esc(langName(a.lang) || 'Piste ' + (a.i + 1)) + (a.title ? ' (' + esc(a.title) + ')' : '') + '</button>').join('') + '</div>' : '') +
-    (m && m.overview ? '<p class="over">' + esc(m.overview) + '</p>' : '<p class="over">' + (desk && !m ? 'Pas encore d’infos pour ce film. Si Blush s’est trompé ou n’a rien trouvé, utilise « Corriger le film ».' : '') + '</p>') +
+    (m && m.overview ? '<p class="over' + spoilCls(f) + '">' + esc(m.overview) + '</p>' : '<p class="over">' + (desk && !m ? 'Pas encore d’infos pour ce film. Si Blush s’est trompé ou n’a rien trouvé, utilise « Corriger le film ».' : '') + '</p>') +
     (m && m.director.length ? '<p class="cred">Réalisation : <b>' + people(m.director) + '</b></p>' : '') +
     (m && m.cast.length ? '<p class="cred">Avec : <b>' + people(m.cast) + '</b></p>' : '') +
     (!(pr && pr.audios.length > 1) && langs ? '<p class="cred">Audio : <b>' + esc(langs) + '</b></p>' : '') +
     (f.extSubs.length || (pr && pr.subs.some(s => s.text)) ? '<p class="cred">Sous-titres disponibles, à choisir pendant la lecture</p>' : '') +
     '<p class="cred">Ajouté le ' + esc(fmtDate(f.added)) + (p ? ' · arrêté à ' + fmtTime(p.t) : '') + '</p>' +
+    bkSheet(f) +
     reviewBlock(k, 'ce film') +
     (saga.length >= 2 ? '<div class="saga"><h4>' + esc(m.collection.name) + '</h4><div class="track">' + saga.map(card).join('') + '</div></div>' : '') +
     '<div class="acts tools">' + (desk ? '<button class="btn sec" data-act="external">Mon lecteur</button><button class="btn sec" data-act="reveal">Afficher dans le dossier</button><button class="btn sec" data-act="poster">Changer l’image</button><button class="btn sec" data-act="fix">Corriger le film</button>' : '<a class="btn sec" href="' + esc(URLS.file(f.path, 0, 1)) + '" download>' + ICON.dl + 'Télécharger sur cet appareil</a>') + '</div>' +
@@ -562,7 +583,7 @@ function openShow(key, season) {
     '<p class="meta">' + line.map(x => String(x).startsWith('<') ? x : esc(x)).join(' · ') + '</p>' +
     (m && m.genres.length ? '<div class="tags">' + m.genres.map(g => '<span>' + esc(g) + '</span>').join('') + '</div>' : '') +
     '<div class="acts" style="margin-top:18px"><button class="btn pri" data-play="' + esc(next.id) + '">' + ICON.play + (progress[next.id] ? 'Reprendre ' : 'Lecture ') + epCode(next) + '</button>' +
-    '<button class="btn sec round" data-mylist="' + esc(k) + '" title="Ma liste" aria-label="Ma liste">' + (D.list[k] ? ICON.check : ICON.plus) + '</button>' + colPicker(k) +
+    '<button class="btn sec round" data-mylist="' + esc(k) + '" title="Ma liste" aria-label="Ma liste">' + (D.list[k] ? ICON.check : ICON.plus) + '</button>' + queueBtn(k) + colPicker(k) +
     (desk ? '<button class="btn sec" data-fixshow="' + esc(key) + '">Corriger la série</button>' : '') + '</div>' +
     (m && m.overview ? '<p class="over">' + esc(m.overview) + '</p>' : '') +
     (m && m.cast.length ? '<p class="cred">Avec : <b>' + people(m.cast) + '</b></p>' : '') +
@@ -570,7 +591,7 @@ function openShow(key, season) {
     '<div class="seasons">' + seasons.map(n => '<button data-season="' + n + '" data-skey="' + esc(key) + '" aria-pressed="' + (n === cs) + '">Saison ' + n + '</button>').join('') + '</div>' +
     '<div class="eps">' + s.eps.filter(e => e.ep.s === cs).map(e => {
       const em = epMeta(e), pp = pct(e);
-      return '<button class="ep" data-play="' + esc(e.id) + '"><span class="en">' + e.ep.e + '</span>' + art(e, (pp ? '<span class="prog"><i style="width:' + pp.toFixed(1) + '%"></i></span>' : '') + (D.watched[e.path] ? '<span class="seen">Vu</span>' : ''), undefined, 'epart') +
+      return '<button class="ep' + spoilCls(e) + '" data-play="' + esc(e.id) + '"><span class="en">' + e.ep.e + '</span>' + art(e, (pp ? '<span class="prog"><i style="width:' + pp.toFixed(1) + '%"></i></span>' : '') + (D.watched[e.path] ? '<span class="seen">Vu</span>' : ''), undefined, 'epart') +
         '<span class="et"><b>' + esc(epTitle(e)) + '</b>' + (em && em.runtime ? '<small>' + fmtRun(em.runtime) + '</small>' : '') + '<em>' + esc(em && em.overview ? em.overview : '') + '</em></span></button>';
     }).join('') + '</div></div>';
   openSheet();
@@ -748,14 +769,15 @@ async function openPlayer(f, fromStart, opts = {}) {
   if (keepCast) P.cast = null;
   closeAll();
   stopTrailer();
-  P.film = f; P.forceStream = false; P.enc = false; P.cues = []; P.subKey = 'off'; P.sprite = null; P.skipped = {}; P.ab = { a: null, b: null };
+  miniOff(); endBreak(false); queueDrop(f); warmStop();
+  P.film = f; P.forceStream = false; P.enc = false; P.cues = []; P.subKey = 'off'; P.sprite = null; P.skipped = {}; P.ab = { a: null, b: null }; P.pre = null;
   tint(P.el, f); applyAmb();
   D.seen[f.path] = Date.now(); saveP('seen');
   D.stats.plays = D.stats.plays || {}; D.stats.plays[f.path] = (D.stats.plays[f.path] || 0) + 1;
   $('#pTitle').textContent = f.ep ? T(f) : T(f);
   $('#pSub').textContent = f.ep ? epCode(f) + ' · ' + epTitle(f) : [Y(f), meta(f) && meta(f).runtime ? fmtRun(meta(f).runtime) : ''].filter(Boolean).join(' · ');
   $('#pMsg').hidden = true; $('#pMenu').hidden = true; $('#pOpts').hidden = true; $('#pNext').hidden = true; $('#subs').innerHTML = ''; $('#pSkip').hidden = true; $('#marks').innerHTML = ''; $('#tipImg').style.backgroundImage = '';
-  $('#pNextEp').hidden = !nextOf(f);
+  $('#pNextEp').hidden = !nextPlay(f);
   P.el.hidden = false; $('#spin').hidden = false;
   document.body.classList.add('playing');
   wake();
@@ -823,6 +845,7 @@ function closePlayer() {
   P.v.pause(); P.v.removeAttribute('src'); P.v.load();
   api && api.stopStreams && api.stopStreams();
   P.el.hidden = true; P.film = null; P.loadId++;
+  miniOff(true); endBreak(false); warmStop();
   document.body.classList.remove('playing', 'pip');
   if (party.on) leaveParty(true);
   sendStatus();
@@ -845,6 +868,7 @@ function paintPlayer() {
   skipButton(t, d);
 }
 function paintButtons() {
+  $('#mPlay').innerHTML = P.cast ? (P.cast.state === 'PLAYING' ? ICON.pause : ICON.play) : (P.v.paused ? ICON.play : ICON.pause);
   if (P.cast) {
     $('#pPlay').innerHTML = P.cast.state === 'PLAYING' || P.cast.state === 'BUFFERING' ? ICON.pause : ICON.play;
     $('#pMute').innerHTML = P.cast.muted ? ICON.mute : ICON.vol;
@@ -871,19 +895,38 @@ const fullscreen = () => { if (document.fullscreenElement) document.exitFullscre
 
 // --- chapters: intro / credits skip (1)
 const INTRO = /intro|opening|ouverture|g[ée]n[ée]rique(?! de fin)|op$/i, CREDITS = /credits|cr[ée]dits|g[ée]n[ée]rique de fin|ending|end$|ed$/i;
+const bkOf = f => (f && D.bookmarks && D.bookmarks[f.path]) || [];
+function bkAdd(note, quiet) {
+  const f = P.film; if (!f) return; const t = Math.round(cur() * 10) / 10;
+  const list = D.bookmarks[f.path] = bkOf(f).filter(b => Math.abs(b.t - t) > 1).concat({ t, note: (note || '').trim().slice(0, 120), at: Date.now() }).sort((a, b) => a.t - b.t).slice(0, 60);
+  saveP('bookmarks'); drawMarks(); if (!quiet) toast('Signet posé à ' + fmtTime(t)); return list;
+}
+function bkBuild() {
+  const l = bkOf(P.film);
+  $('#bkList').innerHTML = l.length ? l.map(b => '<div class="bkrow"><button data-bkgo="' + b.t + '"><b>' + fmtTime(b.t) + '</b>' + esc(b.note || 'Signet') + '</button><button class="bkx" data-bkdel="' + b.t + '" aria-label="Supprimer ce signet">×</button></div>').join('') : '<p class="psub">Aucun signet sur ce film. Appuie sur B pour en poser un.</p>';
+}
+$('#pMark').onclick = () => { bkBuild(); togglePanel('#pMarks'); };
+$('#bkAdd').onclick = () => { bkAdd($('#bkNote').value); $('#bkNote').value = ''; bkBuild(); };
+$('#bkNote').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#bkAdd').click(); } });
+$('#bkList').addEventListener('click', e => {
+  const g = e.target.closest('[data-bkgo]'), x = e.target.closest('[data-bkdel]');
+  if (g) { seekTo(Number(g.dataset.bkgo)); $('#pMarks').hidden = true; }
+  else if (x && P.film) { const t = Number(x.dataset.bkdel); D.bookmarks[P.film.path] = bkOf(P.film).filter(b => b.t !== t); saveP('bookmarks'); drawMarks(); bkBuild(); }
+});
 function drawMarks() {
   const d = P.dur, ch = (P.pr && P.pr.chapters) || [];
   const ab = P.ab || {};
-  $('#marks').innerHTML = (d && ch.length > 1 ? ch.slice(1).map(c => '<i style="left:' + (c.start / d * 100) + '%"></i>').join('') : '') +
+  const bks = bkOf(P.film).map(b => d ? '<b class="bk" title="' + esc(b.note || 'Signet') + '" style="left:' + (b.t / d * 100) + '%"></b>' : '').join('');
+  $('#marks').innerHTML = bks + (d && ch.length > 1 ? ch.slice(1).map(c => '<i style="left:' + (c.start / d * 100) + '%"></i>').join('') : '') +
     (d && ab.a != null ? '<b class="ab" style="left:' + (ab.a / d * 100) + '%;width:' + (ab.b != null ? (ab.b - ab.a) / d * 100 : 0) + '%"></b>' : '');
 }
 function skipTarget(t, d) {
   const ch = (P.pr && P.pr.chapters) || [];
   const c = ch.find(x => t >= x.start && t < x.end - 2);
   if (c && INTRO.test(c.title) && !P.skipped[c.start]) return { label: 'Passer l’intro', to: c.end, id: c.start };
-  if (c && CREDITS.test(c.title)) return { label: nextOf(P.film) ? 'Épisode suivant' : 'Passer le générique', credits: true };
+  if (c && CREDITS.test(c.title)) return { label: nextPlay(P.film) ? 'Épisode suivant' : 'Passer le générique', credits: true };
   if (P.film && P.film.ep && !ch.length && t > 15 && t < 150 && !P.skipped.auto) return { label: 'Passer l’intro (+85 s)', to: t + 85, id: 'auto' };
-  if (d && t > d - Math.min(240, d * 0.04) && t < d - 2 && !P.cast) return { label: nextOf(P.film) ? (P.film.ep ? 'Épisode suivant' : 'Film suivant') : 'Passer le générique', credits: true };
+  if (d && t > d - Math.min(240, d * 0.04) && t < d - 2 && !P.cast) return { label: nextPlay(P.film) ? (P.film.ep ? 'Épisode suivant' : 'Film suivant') : 'Passer le générique', credits: true };
   return null;
 }
 function skipButton(t, d) {
@@ -901,8 +944,8 @@ function finishFilm() {
   const f = P.film; if (!f) return;
   if (P.dur) progress[f.id] = { t: P.dur, d: P.dur, at: Date.now() };
   saveProgress(true);
-  const n = nextOf(f);
-  if (n) showNext(n); else { closePlayer(); toast(f.ep ? 'Épisode terminé' : 'Film terminé'); }
+  const n = nextPlay(f), fromQ = nextPlay.q;
+  if (n) showNext(n, fromQ); else { closePlayer(); toast(f.ep ? 'Épisode terminé' : 'Film terminé'); }
 }
 
 // --- subtitles
@@ -1005,10 +1048,11 @@ async function osGet(id) {
     box.innerHTML = '';
   } catch (e) { box.innerHTML = '<p class="psub">Échec : ' + esc(e.message) + '</p>'; }
 }
-function showNext(n) {
+function showNext(n, fromQ) {
+  const lbl = fromQ ? 'Dans ta file d’attente' : n.ep ? 'Épisode suivant' : 'Film suivant';
   const box = $('#pNext');
   let left = 10;
-  box.innerHTML = art(n, '', n.ep ? cardImg(n) : heroImg(n)) + '<div class="in"><p>' + (n.ep ? 'Épisode suivant' : 'Film suivant') + ' · <span id="nCount">10</span> s</p><h4>' + esc(n.ep ? epCode(n) + ' · ' + epTitle(n) : T(n)) + '</h4><div class="acts"><button class="btn pri" id="nGo">' + ICON.play + 'Lancer</button><button class="btn sec" id="nNo">Annuler</button></div></div>';
+  box.innerHTML = art(n, '', n.ep ? cardImg(n) : heroImg(n)) + '<div class="in"><p>' + lbl + ' · <span id="nCount">10</span> s</p><h4>' + esc(n.ep ? epCode(n) + ' · ' + epTitle(n) : T(n)) + '</h4><div class="acts"><button class="btn pri" id="nGo">' + ICON.play + 'Lancer</button><button class="btn sec" id="nNo">Annuler</button></div></div>';
   box.hidden = false; P.el.classList.remove('idle');
   clearInterval(P.nextT);
   P.nextT = setInterval(() => { left--; const c = $('#nCount'); if (c) c.textContent = left; if (left <= 0) { clearInterval(P.nextT); openPlayer(n, true); } }, 1000);
@@ -1050,6 +1094,7 @@ function buildOpts() {
   $('#oAdTx').textContent = (adOf(P.film) / 1000).toFixed(1).replace('.', ',') + ' s';
   $('#oBright').value = store.get('bright', 1);
   $('#oDialog').setAttribute('aria-checked', String(!!store.get('dialog', false)));
+  $('#oNight').setAttribute('aria-checked', String(!!store.get('night', false)));
   $('#oOffTx').textContent = subOff().toFixed(1).replace('.', ',') + ' s';
   $('#partyBtn').textContent = party.on ? 'Quitter la watch party' : 'Lancer une watch party';
 }
@@ -1074,6 +1119,10 @@ $('#pOpts').addEventListener('click', e => {
     filmPref(P.film, 'ad', nv); clearTimeout(P.adT); P.adT = setTimeout(() => { if (P.film) reload(cur()); }, 700);
   }
   else if (b.id === 'oDialog') { store.set('dialog', !store.get('dialog', false)); dialogBoost(); }
+  else if (b.id === 'oNight') { store.set('night', !store.get('night', false)); dialogBoost(); }
+  else if (b.dataset.brk) startBreak(Number(b.dataset.brk));
+  else if (b.id === 'oSnap') snap(false);
+  else if (b.id === 'oQuote') snap(true);
   else if (/^oOff/.test(b.id || '')) { const st = { oOffM: -0.5, oOffM1: -0.1, oOffP1: 0.1, oOffP: 0.5 }[b.id]; filmPref(P.film, 'off', b.id === 'oOff0' ? 0 : Math.round((subOff() + st) * 10) / 10); }
   else if (b.id === 'partyBtn') { if (party.on) leaveParty(); else startParty(); }
   buildOpts();
@@ -1088,35 +1137,41 @@ function setSleep(v) {
   P.sleepT = setTimeout(() => { if (P.film) { if (P.cast) desk.cast('pause'); else P.v.pause(); toast('Bonne nuit, lecture mise en pause'); } P.sleepEnd = 0; }, m * 60000);
   toast('Pause dans ' + m + ' min');
 }
-// --- dialogue boost through Web Audio (9)
+// --- dialogue boost and night mode through Web Audio (9)
 let AC = null, nodes = null;
 function dialogBoost() {
-  const on = !!store.get('dialog', false);
+  const dia = !!store.get('dialog', false), night = !!store.get('night', false), on = dia || night;
   try {
     if (!AC) {
       if (!on) return;
       AC = new AudioContext();
       const src = AC.createMediaElementSource(P.v);
-      const low = AC.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 160; low.gain.value = -5;
-      const mid = AC.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = 2600; mid.Q.value = 0.9; mid.gain.value = 6;
-      const comp = AC.createDynamicsCompressor(); comp.threshold.value = -26; comp.ratio.value = 4; comp.attack.value = 0.01; comp.release.value = 0.25;
-      const gain = AC.createGain(); gain.gain.value = 1.35;
-      nodes = { src, low, mid, comp, gain };
+      const low = AC.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 160;
+      const mid = AC.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = 2600; mid.Q.value = 0.9;
+      const comp = AC.createDynamicsCompressor(); comp.attack.value = 0.01; comp.release.value = 0.25;
+      const gain = AC.createGain();
+      const lim = AC.createDynamicsCompressor(); lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
+      nodes = { src, low, mid, comp, gain, lim };
     }
     const n = nodes;
-    [n.src, n.low, n.mid, n.comp, n.gain].forEach(x => { try { x.disconnect(); } catch (e) {} });
-    if (on) { n.src.connect(n.low); n.low.connect(n.mid); n.mid.connect(n.comp); n.comp.connect(n.gain); n.gain.connect(AC.destination); }
+    n.low.gain.value = night ? -8 : dia ? -5 : 0;
+    n.mid.gain.value = dia ? 6 : 0;
+    n.comp.threshold.value = night ? -34 : -26; n.comp.ratio.value = night ? 4 : 4; n.comp.knee.value = night ? 20 : 30;
+    n.gain.gain.value = (night ? 2.6 : 1) * (dia ? 1.35 : 1);
+    const all = [n.src, n.low, n.mid, n.comp, n.gain, n.lim];
+    all.forEach(x => { try { x.disconnect(); } catch (e) {} });
+    if (on) { n.src.connect(n.low); n.low.connect(n.mid); n.mid.connect(n.comp); n.comp.connect(n.gain); n.gain.connect(n.lim); n.lim.connect(AC.destination); }
     else n.src.connect(AC.destination);
     if (AC.state === 'suspended') AC.resume();
-  } catch (e) { toast('Dialogues renforcés indisponibles ici'); }
+  } catch (e) { toast('Réglage du son indisponible ici'); }
 }
 
-P.v.addEventListener('timeupdate', () => { if (P.dragging === false) paintPlayer(); if (Date.now() - P.saveT > 5000) { P.saveT = Date.now(); saveProgress(false); sendStatus(); } });
+P.v.addEventListener('timeupdate', () => { if (P.dragging === false) paintPlayer(); preloadNext(); if (Date.now() - P.saveT > 5000) { P.saveT = Date.now(); saveProgress(false); sendStatus(); } });
 P.v.addEventListener('progress', paintPlayer);
 P.v.addEventListener('playing', () => { $('#spin').hidden = true; });
 P.v.addEventListener('waiting', () => { $('#spin').hidden = false; });
 P.v.addEventListener('canplay', () => { $('#spin').hidden = true; });
-P.v.addEventListener('play', () => { if (store.get('dialog', false)) dialogBoost(); partyPush(); sendStatus(); });
+P.v.addEventListener('play', () => { if (P.brkEnd) endBreak(false); if (store.get('dialog', false) || store.get('night', false)) dialogBoost(); partyPush(); sendStatus(); });
 P.v.addEventListener('pause', () => { partyPush(); sendStatus(); });
 ['play', 'pause', 'volumechange'].forEach(ev => P.v.addEventListener(ev, () => { paintButtons(); wake(); }));
 P.v.addEventListener('volumechange', () => { store.set('volume', P.v.volume); store.set('muted', P.v.muted); });
@@ -1133,8 +1188,8 @@ P.v.addEventListener('error', () => {
   else if (!P.enc) { P.enc = true; load(t); }
   else showMsg('Ce fichier ne peut pas être lu dans Blush.' + (desk ? ' Ouvre-le avec ton lecteur (VLC).' : ''));
 });
-P.v.addEventListener('click', () => { if ($$('.pmenu').some(m => !m.hidden)) { $$('.pmenu').forEach(m => { m.hidden = true; }); return; } toggle(); });
-P.v.addEventListener('dblclick', fullscreen);
+P.v.addEventListener('click', () => { if (Date.now() - (P.dragEnd || 0) < 350) return; if ($$('.pmenu').some(m => !m.hidden)) { $$('.pmenu').forEach(m => { m.hidden = true; }); return; } toggle(); });
+P.v.addEventListener('dblclick', () => { if (P.el.classList.contains('mini')) miniOff(); else fullscreen(); });
 P.v.addEventListener('enterpictureinpicture', () => { document.body.classList.add('pip'); P.el.hidden = true; });
 P.v.addEventListener('leavepictureinpicture', () => { document.body.classList.remove('pip'); if (P.film) { P.el.hidden = false; wake(); } });
 P.el.addEventListener('mousemove', wake);
@@ -1147,7 +1202,7 @@ $('#pVol').oninput = e => { if (P.cast) { P.cast.volume = Number(e.target.value)
 $('#pFull').onclick = fullscreen;
 $('#pBack').onclick = closePlayer;
 $('#pPip').onclick = () => { if (P.cast) return; if (document.pictureInPictureElement) document.exitPictureInPicture(); else P.v.requestPictureInPicture().catch(() => toast('Image dans l’image indisponible')); };
-$('#pNextEp').onclick = () => { const n = nextOf(P.film); if (n) { saveProgress(true); openPlayer(n, true); } };
+$('#pNextEp').onclick = () => { const n = nextPlay(P.film); if (n) { saveProgress(true); openPlayer(n, true); } };
 const togglePanel = id => { const el = $(id), was = el.hidden; $$('.pmenu').forEach(m => { m.hidden = true; }); el.hidden = !was; wake(); };
 $('#pLang').onclick = () => { buildMenu(); togglePanel('#pMenu'); };
 $('#pGear').onclick = () => { buildOpts(); togglePanel('#pOpts'); };
@@ -1674,7 +1729,7 @@ if (desk) {
 $('#settings').addEventListener('click', async e => {
   const o = e.target.closest('[data-opt]'), l = e.target.closest('[data-local]'), rm = e.target.closest('[data-rmdir]'), od = e.target.closest('[data-opendir]');
   if (o) { const on = o.getAttribute('aria-checked') !== 'true'; await desk.setOption(o.dataset.opt, on); o.setAttribute('aria-checked', String(on)); }
-  if (l) { const on = l.getAttribute('aria-checked') !== 'true'; store.set(l.dataset.local, on); l.setAttribute('aria-checked', String(on)); if (l.dataset.local === 'tv') tvMode(); if (l.dataset.local === 'trailer' && !on) stopTrailer(); if (l.dataset.local === 'light') applyLight(); if (l.dataset.local === 'tilt') applyTilt(); if (l.dataset.local === 'saver') saverArm(); if (l.dataset.local === 'fx') fxStart(); }
+  if (l) { const on = l.getAttribute('aria-checked') !== 'true'; store.set(l.dataset.local, on); l.setAttribute('aria-checked', String(on)); if (l.dataset.local === 'tv') tvMode(); if (l.dataset.local === 'trailer' && !on) stopTrailer(); if (l.dataset.local === 'spoil') applySpoil(); if (l.dataset.local === 'light') applyLight(); if (l.dataset.local === 'tilt') applyTilt(); if (l.dataset.local === 'saver') saverArm(); if (l.dataset.local === 'fx') fxStart(); }
   const cz = e.target.closest('[data-cs]'); if (cz) { store.set('cs', Number(cz.dataset.cs)); applyCardSize(); $$('#cardSize [data-cs]').forEach(b => b.setAttribute('aria-pressed', String(b === cz))); }
   if (rm) { dirs = await desk.removeDir(rm.dataset.rmdir); sig = null; await scan(); openSettings(); }
   if (od) desk.openFolder(od.dataset.opendir);
@@ -1962,6 +2017,126 @@ function fxMake(anywhere, up) {
 applyLight(); applyCardSize(); applyTilt(); fxStart(); saverArm();
 
 // =====================================================================
+// Player extras: screenshot and quote card, mini player, break, preloading, spoilers
+// =====================================================================
+function snapName(tag) {
+  const f = P.film, t = Math.floor(cur()), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), sec = t % 60;
+  return (T(f) + (f.ep ? ' ' + epCode(f) : '') + ' ' + tag + ' ' + (h ? h + 'h' : '') + String(m).padStart(h ? 2 : 1, '0') + 'm' + String(sec).padStart(2, '0') + 's').replace(/[\\/:*?"<>|]+/g, ' ');
+}
+function wrapText(x, text, maxW) {
+  const words = text.replace(/\s+/g, ' ').trim().split(' '), lines = []; let line = '';
+  for (const w of words) { const t = line ? line + ' ' + w : w; if (x.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
+  if (line) lines.push(line); return lines;
+}
+function snap(quote) {
+  const v = P.v, f = P.film;
+  if (!f || P.cast || !v.videoWidth) { toast(P.cast ? 'Capture impossible pendant la diffusion' : 'Capture indisponible pour le moment'); return; }
+  let text = '';
+  if (quote) {
+    const t = cur() - subOff(), c = P.cues.find(x => x.s <= t && x.e >= t) || P.cues.filter(x => x.e < t && t - x.e < 5).pop();
+    text = c ? c.text.replace(/\{\\[^}]*\}/g, '').replace(/<[^>]*>/g, '').replace(/\s*\n\s*/g, ' ').trim() : '';
+    if (!text) { toast('Active les sous-titres et vise une réplique : aucun texte à cet instant'); return; }
+  }
+  const w = v.videoWidth, h = v.videoHeight, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d');
+  try { x.filter = 'brightness(' + store.get('bright', 1) + ')'; } catch (e) {}
+  x.drawImage(v, 0, 0, w, h); x.filter = 'none';
+  if (quote) {
+    const g = x.createLinearGradient(0, h * 0.25, 0, h); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.88)');
+    x.fillStyle = 'rgba(0,0,0,.28)'; x.fillRect(0, 0, w, h); x.fillStyle = g; x.fillRect(0, 0, w, h);
+    let size = Math.round(h * 0.075), lines;
+    for (; size > h * 0.032; size -= 2) { x.font = '700 ' + size + 'px Sora, Inter, sans-serif'; lines = wrapText(x, '“' + text + '”', w * 0.8); if (lines.length <= 4) break; }
+    const lh = size * 1.22, left = w * 0.08, base = h * 0.84 - (lines.length - 1) * lh;
+    x.textBaseline = 'alphabetic'; x.fillStyle = '#fff'; x.shadowColor = 'rgba(0,0,0,.6)'; x.shadowBlur = size * 0.25;
+    lines.forEach((l, i) => x.fillText(l, left, base + i * lh));
+    x.shadowBlur = 0;
+    const small = Math.round(h * 0.034); x.font = '600 ' + small + 'px Inter, sans-serif'; x.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--soft').trim() || '#ffc2dc';
+    x.fillText('— ' + T(f) + (f.ep ? ' · ' + epCode(f) : Y(f) ? ' (' + Y(f) + ')' : ''), left, h * 0.84 + lh * 0.75);
+    x.textAlign = 'right'; x.font = '700 ' + small + 'px Sora, sans-serif'; x.fillStyle = 'rgba(255,255,255,.75)'; x.fillText('blush', w * 0.94, h * 0.94); x.textAlign = 'left';
+  }
+  let url; try { url = c.toDataURL('image/png'); } catch (e) { toast('Capture impossible avec cette source vidéo'); return; }
+  const fl = document.createElement('div'); fl.className = 'snapflash'; P.el.appendChild(fl); setTimeout(() => fl.remove(), 400);
+  const name = snapName(quote ? 'citation' : 'capture');
+  if (desk && desk.saveImage) desk.saveImage(name, url).then(() => toast(quote ? 'Carte de citation enregistrée dans Images > Blush' : 'Capture enregistrée dans Images > Blush')).catch(e => toast('Enregistrement impossible : ' + e.message));
+  else { const a = document.createElement('a'); a.href = url; a.download = name + '.png'; document.body.appendChild(a); a.click(); a.remove(); toast(quote ? 'Carte de citation téléchargée' : 'Capture téléchargée'); }
+}
+
+// --- floating mini player (keeps playing while you browse the library)
+function miniOn() {
+  if (!P.film || P.el.hidden) return;
+  if (P.cast) { toast('Indisponible pendant la diffusion'); return; }
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  $$('.pmenu').forEach(m => { m.hidden = true; });
+  P.el.classList.remove('idle'); P.el.classList.add('mini'); document.body.classList.add('miniplay');
+  closeAll();
+}
+function miniOff(reset) {
+  if (!P.el.classList.contains('mini')) return;
+  P.el.classList.remove('mini'); document.body.classList.remove('miniplay');
+  P.el.style.left = P.el.style.top = P.el.style.right = P.el.style.bottom = '';
+  if (!reset) wake();
+}
+$('#pMini').onclick = miniOn;
+$('#mExp').onclick = () => miniOff();
+$('#mClose').onclick = () => { miniOff(true); closePlayer(); };
+$('#mPlay').onclick = toggle;
+let miniDrag = null;
+P.el.addEventListener('pointerdown', e => {
+  if (!P.el.classList.contains('mini') || e.target.closest('button')) return;
+  const r = P.el.getBoundingClientRect(); miniDrag = { dx: e.clientX - r.left, dy: e.clientY - r.top, x: e.clientX, y: e.clientY, moved: false };
+  try { P.el.setPointerCapture(e.pointerId); } catch (er) {}
+});
+P.el.addEventListener('pointermove', e => {
+  if (!miniDrag) return;
+  if (!miniDrag.moved && Math.abs(e.clientX - miniDrag.x) + Math.abs(e.clientY - miniDrag.y) < 6) return;
+  miniDrag.moved = true;
+  const w = P.el.offsetWidth, h = P.el.offsetHeight;
+  P.el.style.right = P.el.style.bottom = 'auto';
+  P.el.style.left = Math.max(0, Math.min(innerWidth - w, e.clientX - miniDrag.dx)) + 'px';
+  P.el.style.top = Math.max(0, Math.min(innerHeight - h, e.clientY - miniDrag.dy)) + 'px';
+});
+P.el.addEventListener('pointerup', () => { if (miniDrag && miniDrag.moved) P.dragEnd = Date.now(); miniDrag = null; });
+
+// --- break with countdown
+function startBreak(min) {
+  if (!P.film || !min) return;
+  clearInterval(P.brkT);
+  if (P.cast) desk.cast('pause'); else P.v.pause();
+  P.brkEnd = Date.now() + min * 60000;
+  $$('.pmenu').forEach(m => { m.hidden = true; });
+  $('#brkAt').textContent = 'Reprise à ' + new Date(P.brkEnd).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  $('#pBreak').hidden = false; P.el.classList.add('brk'); paintBreak(); P.brkT = setInterval(paintBreak, 500);
+}
+function paintBreak() {
+  const left = Math.max(0, P.brkEnd - Date.now());
+  $('#brkTx').textContent = fmtTime(Math.ceil(left / 1000));
+  if (!left) endBreak(true);
+}
+function endBreak(resume) {
+  clearInterval(P.brkT); const was = P.brkEnd; P.brkEnd = 0;
+  const b = $('#pBreak'); if (b) b.hidden = true; P.el.classList.remove('brk');
+  if (resume && was && P.film) { if (P.cast) desk.cast('play'); else P.v.play().catch(() => {}); toast('Fin de l’entracte, bon film'); }
+}
+$('#brkGo').onclick = () => endBreak(true);
+
+// --- warm up the next episode / film shortly before the end
+function warmStop() { if (P.warm) { try { P.warm.removeAttribute('src'); P.warm.load(); } catch (e) {} P.warm = null; } }
+function preloadNext() {
+  const f = P.film; if (!f || P.cast || P.pre) return;
+  const d = dur(); if (!d || d < 300) return;
+  const t = cur(); if (d - t > 150) return;
+  const n = nextPlay(f); if (!n) return;
+  P.pre = n.id;
+  if (!n.probe && api && api.probe) api.probe(n.path).then(pr => { n.probe = pr; }).catch(() => {});
+  if (api && api.sprite) api.sprite(n.path).catch(() => {});
+  if (!(isWeb && quality())) { warmStop(); const w = document.createElement('video'); w.preload = 'auto'; w.muted = true; w.src = URLS.file(n.path); P.warm = w; }
+}
+
+// --- spoilers
+function applySpoil() { document.body.classList.toggle('nospoil', !!store.get('spoil', false)); }
+applySpoil();
+
+// =====================================================================
 // Global events
 // =====================================================================
 document.addEventListener('click', async e => {
@@ -1977,6 +2152,15 @@ document.addEventListener('click', async e => {
     if (D.list[k]) { delete D.list[k]; toast('Retiré de Ma liste'); } else { D.list[k] = Date.now(); toast('Ajouté à Ma liste'); }
     saveP('list'); ml.innerHTML = D.list[k] ? ICON.check : ICON.plus; scheduleRender(); return;
   }
+  const qb = e.target.closest('[data-queue]');
+  if (qb) {
+    const k = qb.dataset.queue; D.queue = D.queue || [];
+    if (D.queue.includes(k)) { D.queue = D.queue.filter(x => x !== k); toast('Retiré de la file d’attente'); } else { D.queue.push(k); toast('Ajouté à la file : lancé à la fin de ce film'); }
+    saveP('queue'); qb.outerHTML = queueBtn(k); scheduleRender(); return;
+  }
+  const bko = e.target.closest('[data-bkopen]');
+  if (bko) { const f = films.find(x => x.id === bko.dataset.bkopen); if (f) openPlayer(f, false, { at: Number(bko.dataset.t) }); return; }
+  const spv = e.target.closest('.over.sp'); if (spv && document.body.classList.contains('nospoil')) spv.classList.toggle('rv');
   const rt = e.target.closest('[data-rate]');
   if (rt) { const k = rt.dataset.k, v = Number(rt.dataset.rate); if (D.ratings[k] === v) delete D.ratings[k]; else D.ratings[k] = v; rt.parentNode.outerHTML = stars(k); saveReview(k, true); toast(D.ratings[k] ? 'Note : ' + v + ' / 5' : 'Note retirée'); return; }
   const pr2 = e.target.closest('[data-pubrev]');
@@ -2048,7 +2232,7 @@ document.addEventListener('click', async e => {
 
 document.addEventListener('keydown', e => {
   const typing = e.target.tagName === 'TEXTAREA' || (e.target.tagName === 'INPUT' && !['range', 'checkbox'].includes(e.target.type)) || e.target.tagName === 'SELECT';
-  if (!P.el.hidden && !typing && !$$('.ov').some(o => o.classList.contains('on'))) {
+  if (!P.el.hidden && !P.el.classList.contains('mini') && !typing && !$$('.ov').some(o => o.classList.contains('on'))) {
     const k = e.key;
     const tv = document.body.classList.contains('tv');
     if (!$('#keys').hidden && (k === 'Escape' || k === '?')) { $('#keys').hidden = true; return; }
@@ -2063,6 +2247,10 @@ document.addEventListener('keydown', e => {
     else if (k === 's' || k === 'l') $('#pLang').click();
     else if (k === 'p') $('#pPip').click();
     else if (k === 'n') doSkip();
+    else if (e.ctrlKey || e.metaKey || e.altKey) return;
+    else if (k === 'b') bkAdd('');
+    else if (k === 'c') snap(false);
+    else if (k === 'i') miniOn();
     else if (k === '>' || k === '<') { const i = SPEEDS.indexOf(store.get('speed', 1)); const ni = Math.max(0, Math.min(SPEEDS.length - 1, (i < 0 ? 1 : i) + (k === '>' ? 1 : -1))); store.set('speed', SPEEDS[ni]); applyLook(); toast('Vitesse ' + String(SPEEDS[ni]).replace('.', ',') + 'x'); }
     else if (k === '?') { $('#keys').hidden = false; wake(); }
     else if ((k === 'Escape' || k === 'Backspace' || k === 'GoBack') && !document.fullscreenElement) { if ($$('.pmenu').some(m => !m.hidden)) $$('.pmenu').forEach(m => { m.hidden = true; }); else closePlayer(); }

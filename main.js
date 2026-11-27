@@ -792,6 +792,14 @@ ipcMain.handle('bug-report', () => {
   shell.openExternal('https://github.com/StarsBrand/blush/issues/new?title=' + encodeURIComponent('Bug : ') + '&body=' + encodeURIComponent(body.slice(0, 6000)));
 });
 ipcMain.handle('hub-send', (_e, type, data) => { if (['party', 'remote', 'status', 'hello'].includes(type)) hubBroadcast(type, data || {}, 'desk'); });
+ipcMain.handle('save-image', (_e, name, dataUrl) => {
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!m) throw new Error('image invalide');
+  const dir = path.join(app.getPath('pictures'), 'Blush'); fs.mkdirSync(dir, { recursive: true });
+  const safe = String(name || 'Capture').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Capture';
+  let p = path.join(dir, safe + '.png'), i = 1; while (fs.existsSync(p)) p = path.join(dir, safe + ' (' + (++i) + ').png');
+  fs.writeFileSync(p, Buffer.from(m[1], 'base64')); return p;
+});
 ipcMain.handle('reveal', (_e, p) => { if (allowed(p)) shell.showItemInFolder(p); return true; });
 ipcMain.handle('open-folder', (_e, p) => shell.openPath(p));
 ipcMain.handle('pick-folder', async (_e, current) => {

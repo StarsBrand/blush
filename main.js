@@ -566,6 +566,88 @@ async function details(id) {
   };
 }
 
+// ---------- lot E: TMDB extras (providers, people, suggestions, moods, OMDb) ----------
+const TIMG = (p, size) => p ? 'https://image.tmdb.org/t/p/' + size + p : '';
+const lite = r => ({ id: r.id, title: r.title || '', year: (r.release_date || '').slice(0, 4), date: r.release_date || '', poster: TIMG(r.poster_path, 'w342'), backdrop: TIMG(r.backdrop_path, 'w300'), vote: r.vote_average || 0 });
+const memo = new Map();
+async function cached(key, ttl, fn) {
+  const c = memo.get(key); if (c && Date.now() - c.at < ttl) return c.v;
+  const v = await fn(); memo.set(key, { at: Date.now(), v });
+  if (memo.size > 400) memo.delete(memo.keys().next().value);
+  return v;
+}
+const omdbKey = () => String(config.omdbKey || '').trim();
+let ratingsDb = null;
+async function omdbRatings(imdb) {
+  if (!omdbKey() || !imdb) return null;
+  ratingsDb = ratingsDb || loadJson('ratings.json', {});
+  const c = ratingsDb[imdb]; if (c && Date.now() - c.at < 7 * 864e5) return c.v;
+  const u = new URL(process.env.BLUSH_OMDB_BASE || 'https://www.omdbapi.com/'); u.searchParams.set('apikey', omdbKey()); u.searchParams.set('i', imdb);
+  const r = await fetch(u, { signal: AbortSignal.timeout(12000) });
+  if (!r.ok) throw new Error('OMDb ' + r.status);
+  const j = await r.json(); if (j.Response === 'False') { if (/invalid api key/i.test(j.Error || '')) throw new Error('clé OMDb refusée'); return null; }
+  const by = n => ((j.Ratings || []).find(x => x.Source === n) || {}).Value || '';
+  const v = { imdb: by('Internet Movie Database') || (j.imdbRating && j.imdbRating !== 'N/A' ? j.imdbRating + '/10' : ''), votes: j.imdbVotes && j.imdbVotes !== 'N/A' ? j.imdbVotes : '', rt: by('Rotten Tomatoes'), mc: by('Metacritic') };
+  ratingsDb[imdb] = { at: Date.now(), v }; saveJson('ratings.json', ratingsDb);
+  return v;
+}
+async function movieCard(id) {
+  return cached('mv' + id, 3600e3, async () => {
+    const d = await tmdb('/movie/' + id, { append_to_response: 'credits,watch/providers,external_ids' });
+    const wp = ((d['watch/providers'] || {}).results || {}).FR || {};
+    const names = l => (l || []).map(x => x.provider_name).filter(Boolean);
+    const crew = ((d.credits || {}).crew || []).filter(c => c.job === 'Director').slice(0, 2).map(c => ({ id: c.id, name: c.name }));
+    const cast = ((d.credits || {}).cast || []).slice(0, 6).map(c => ({ id: c.id, name: c.name }));
+    const imdb = d.imdb_id || ((d.external_ids || {}).imdb_id) || '';
+    let ratings = null; try { ratings = await omdbRatings(imdb); } catch (e) { ratings = { error: String(e.message || e) }; }
+    return { id: d.id, title: d.title || '', year: (d.release_date || '').slice(0, 4), date: d.release_date || '', overview: d.overview || '', vote: d.vote_average || 0, runtime: d.runtime || 0, genres: (d.genres || []).map(g => g.name), poster: TIMG(d.poster_path, 'w500'), directors: crew, cast, imdb,
+      providers: { link: wp.link || '', flatrate: names(wp.flatrate), rent: names(wp.rent), buy: names(wp.buy) }, ratings };
+  });
+}
+async function personCard(name, id) {
+  if (!id) {
+    const r = await cached('ps' + noAccent(name), 24 * 3600e3, () => tmdb('/search/person', { query: name, include_adult: 'false' }));
+    const res = r.results || []; const hit = res.find(x => noAccent(x.name) === noAccent(name)) || res[0];
+    if (!hit) return null; id = hit.id;
+  }
+  return cached('pe' + id, 12 * 3600e3, async () => {
+    const d = await tmdb('/person/' + id, { append_to_response: 'movie_credits' });
+    const mc = d.movie_credits || {};
+    const dedupe = l => { const m = new Map(); for (const x of l) if (x.id && !m.has(x.id)) m.set(x.id, x); return [...m.values()]; };
+    const directed = dedupe((mc.crew || []).filter(c => c.job === 'Director')).map(lite).sort((a, b) => (b.date || '9').localeCompare(a.date || '9'));
+    const todayIso = new Date().toISOString().slice(0, 10), future = c => (c.release_date || '') >= todayIso;
+    const actAll = dedupe((mc.cast || []).filter(c => !/\b(self|himself|herself|narrator)\b/i.test(c.character || '') && ((c.vote_count || 0) >= 20 || future(c))));
+    const acted = [...actAll.filter(future), ...actAll.filter(c => !future(c)).sort((a, b) => (b.popularity || 0) - (a.popularity || 0)).slice(0, 80)].map(lite).sort((a, b) => (b.date || '9').localeCompare(a.date || '9'));
+    return { id: d.id, name: d.name, dept: d.known_for_department || '', photo: TIMG(d.profile_path, 'w185'), directed, acted };
+  });
+}
+async function suggestFrom(seeds) {
+  const ids = [...new Set((seeds || []).map(Number).filter(Boolean))].slice(0, 8);
+  const score = new Map();
+  for (const sid of ids) {
+    let r; try { r = await cached('rc' + sid, 3 * 864e5, () => tmdb('/movie/' + sid + '/recommendations')); } catch (e) { continue; }
+    for (const x of (r.results || []).slice(0, 15)) {
+      if (!x.id || ids.includes(x.id) || haveTmdb(x.id) || !x.poster_path) continue;
+      const c = score.get(x.id) || { x, n: 0, from: sid }; c.n++; score.set(x.id, c);
+    }
+  }
+  return [...score.values()].sort((a, b) => (b.n - a.n) || ((b.x.vote_average || 0) - (a.x.vote_average || 0))).slice(0, 24).map(c => ({ ...lite(c.x), from: c.from }));
+}
+async function moodSearch(q) {
+  const terms = String(q || '').split(/[|,]/).map(t => t.trim()).filter(Boolean).slice(0, 4);
+  if (!terms.length) return { list: [], keywords: [] };
+  return cached('md' + terms.join('|').toLowerCase(), 6 * 3600e3, async () => {
+    const kws = [];
+    for (const t of terms) { const r = await tmdb('/search/keyword', { query: t }); for (const k of (r.results || []).slice(0, 2)) if (!kws.some(x => x.id === k.id)) kws.push({ id: k.id, name: k.name }); }
+    if (!kws.length) return { list: [], keywords: [] };
+    const out = new Map();
+    for (const page of [1, 2]) {
+      const r = await tmdb('/discover/movie', { with_keywords: kws.map(k => k.id).join('|'), sort_by: 'popularity.desc', 'vote_count.gte': 150, include_adult: 'false', page });
+      for (const x of (r.results || [])) if (x.id && !out.has(x.id)) out.set(x.id, lite(x));
+    }
+    return { list: [...out.values()].slice(0, 40), keywords: kws.map(k => k.name) };
+  });
+}
 // ---------- subtitles ----------
 function srtToVtt(txt) {
   return 'WEBVTT\n\n' + txt.replace(/\r/g, '').replace(/^﻿/, '').replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
@@ -951,6 +1033,26 @@ const API = {
     const r = await tmdb('/search/tv', { query: q });
     return (r.results || []).slice(0, 12).map(x => ({ id: x.id, title: x.name, year: (x.first_air_date || '').slice(0, 4), poster: x.poster_path ? 'https://image.tmdb.org/t/p/w185' + x.poster_path : '' }));
   },
+  async tmdbMovie(id) {
+    if (!tmdbToken()) throw new Error('no key');
+    id = Number(id); if (!id) throw new Error('film invalide');
+    return { ...(await movieCard(id)), owned: haveTmdb(id) };
+  },
+  async tmdbPerson(name, id) {
+    if (!tmdbToken()) throw new Error('no key');
+    const p = await personCard(String(name || '').slice(0, 100), Number(id) || 0); if (!p) return null;
+    const own = new Set(films.map(f => (metas[keyOf(f.path)] || {}).tmdbId).filter(Boolean));
+    const mark = l => l.map(x => ({ ...x, owned: own.has(x.id) }));
+    return { ...p, directed: mark(p.directed), acted: mark(p.acted) };
+  },
+  async tmdbSuggest(seeds) { if (!tmdbToken()) throw new Error('no key'); return suggestFrom(seeds); },
+  async tmdbMood(q) {
+    if (!tmdbToken()) throw new Error('no key');
+    const r = await moodSearch(q);
+    const own = new Set(films.map(f => (metas[keyOf(f.path)] || {}).tmdbId).filter(Boolean));
+    return { keywords: r.keywords, list: r.list.map(x => ({ ...x, owned: own.has(x.id) })) };
+  },
+  async setOmdbKey(k) { config.omdbKey = String(k || '').trim(); saveJson('config.json', config); ratingsDb = null; for (const k2 of [...memo.keys()]) if (k2.startsWith('mv')) memo.delete(k2); return true; },
   async tmdbShowSet(key, id) {
     config.showOverrides = config.showOverrides || {};
     config.showOverrides[key] = id; saveJson('config.json', config);
@@ -975,7 +1077,7 @@ const API = {
     saveJson('metas.json', metas);
     return metas[keyOf(p)];
   },
-  async settings() { return { gpu: gpuEncoder || 'processeur', osKey: !!config.osKey, autostart: !!config.autostart, notifyAdded: config.notifyAdded !== false, tray: !!config.tray, fullscreen: !!config.fullscreen, version: app.getVersion(), tmdbKey: config.tmdbToken ? 'perso' : (secrets.tmdbToken ? 'intégrée' : 'aucune'), lan: !!config.lan, lanUrl: lanServer ? lanUrl() : '', remote: !!config.remote, remoteUrl: config.remoteUrl || '', hasToken: !!config.remoteToken, remoteStatus: remote.status, remoteError: remote.error }; },
+  async settings() { return { gpu: gpuEncoder || 'processeur', osKey: !!config.osKey, omdbKey: !!config.omdbKey, autostart: !!config.autostart, notifyAdded: config.notifyAdded !== false, tray: !!config.tray, fullscreen: !!config.fullscreen, version: app.getVersion(), tmdbKey: config.tmdbToken ? 'perso' : (secrets.tmdbToken ? 'intégrée' : 'aucune'), lan: !!config.lan, lanUrl: lanServer ? lanUrl() : '', remote: !!config.remote, remoteUrl: config.remoteUrl || '', hasToken: !!config.remoteToken, remoteStatus: remote.status, remoteError: remote.error }; },
   async setRemote(on, token, url) {
     if (token) config.remoteToken = String(token).trim().replace(/^.*--token\s+/, '').replace(/^.*\s/, '');
     if (url != null) config.remoteUrl = String(url).trim().replace(/\/+$/, '');
@@ -1128,6 +1230,10 @@ ipcMain.handle('save-text', (_e, name, text) => {
   const safe = String(name || 'Export').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Export';
   let p = path.join(dir, safe + '.csv'), i = 1; while (fs.existsSync(p)) p = path.join(dir, safe + ' (' + (++i) + ').csv');
   fs.writeFileSync(p, '﻿' + String(text || '')); return p;
+});
+ipcMain.handle('notify-desktop', (_e, title, body, filmId) => {
+  if (!Notification.isSupported()) return false;
+  try { const n = new Notification({ title: String(title || 'Blush').slice(0, 80), body: String(body || '').slice(0, 200) }); n.on('click', () => { showWin(); if (filmId) notify('open-tfilm', Number(filmId)); }); n.show(); return true; } catch (e) { return false; }
 });
 ipcMain.handle('save-image', (_e, name, dataUrl) => {
   const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
@@ -1513,7 +1619,7 @@ function lanHandler(req, res) {
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
       const args = q.get('args') ? JSON.parse(q.get('args')) : [];
-      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'loudness', 'cropInfo', 'accent', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer', 'requestList', 'requestAdd', 'requestSet', 'requestDelete', 'requestAck', 'tmdbSearch', 'subSearch', 'journalPlay', 'guestJoin'];
+      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'loudness', 'cropInfo', 'accent', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer', 'requestList', 'requestAdd', 'requestSet', 'requestDelete', 'requestAck', 'tmdbSearch', 'tmdbMovie', 'tmdbPerson', 'tmdbSuggest', 'tmdbMood', 'subSearch', 'journalPlay', 'guestJoin'];
       if (!open.includes(name)) return sendJson(res, 403, { error: 'forbidden' });
       if (name === 'stopStreams') return sendJson(res, 200, true);
       try { ctx = cctx; const pr = API[name](...args); ctx = null; sendJson(res, 200, await pr); } catch (e) { ctx = null; sendJson(res, 500, { error: e.message }); }

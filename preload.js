@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('blush', {
   keyframe: (p, t) => call('keyframe', p, t),
   subs: (p, spec) => call('subs', p, spec),
   tmdbSearch: q => call('tmdbSearch', q),
+  tmdbMovie: id => call('tmdbMovie', id), tmdbPerson: (n, id) => call('tmdbPerson', n, id), tmdbSuggest: s => call('tmdbSuggest', s), tmdbMood: q => call('tmdbMood', q), setOmdbKey: k => call('setOmdbKey', k),
+  notifyDesktop: (t, b, id) => ipcRenderer.invoke('notify-desktop', t, b, id),
   diskInfo: () => call('diskInfo'),
   journal: t => call('journal', t),
   journalPlay: (id, t, title) => call('journalPlay', id, t, title),

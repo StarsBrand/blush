@@ -20,7 +20,7 @@ const api = desk || (isWeb ? {
   stateGet: () => call('stateGet'), unlockProfile: (id, pw) => call('unlockProfile', id, pw), profileData: (id, t) => call('profileData', id, t),
   profileSave: (p, t, pw) => call('profileSave', p, t, pw), profileDelete: (id, t) => call('profileDelete', id, t),
   statePatch: (id, t, k, v) => call('statePatch', id, t, k, v), nowPlaying: () => call('nowPlaying'), reviews: k => call('reviews', k), ratingStats: () => call('ratingStats'), groupSave: (t, g) => call('groupSave', t, g), groupDelete: (t, id) => call('groupDelete', t, id), profileMove: (t, p, g) => call('profileMove', t, p, g), adminClearPassword: (t, p) => call('adminClearPassword', t, p), adminTransfer: (t, p) => call('adminTransfer', t, p), sprite: p => call('sprite', p), loudness: p => call('loudness', p), cropInfo: p => call('cropInfo', p), accent: p => call('accent', p),
-  journalPlay: (i, t, title) => call('journalPlay', i, t, title), guestJoin: c => call('guestJoin', c), tmdbSearch: q => call('tmdbSearch', q), subSearch: q => call('subSearch', q), requestList: (i, t) => call('requestList', i, t), requestAdd: (i, t, it) => call('requestAdd', i, t, it), requestSet: (i, t, r, st) => call('requestSet', i, t, r, st), requestDelete: (i, t, r) => call('requestDelete', i, t, r), requestAck: (i, t) => call('requestAck', i, t),
+  journalPlay: (i, t, title) => call('journalPlay', i, t, title), guestJoin: c => call('guestJoin', c), tmdbSearch: q => call('tmdbSearch', q), tmdbMovie: id => call('tmdbMovie', id), tmdbPerson: (n, id) => call('tmdbPerson', n, id), tmdbSuggest: l => call('tmdbSuggest', l), tmdbMood: q => call('tmdbMood', q), subSearch: q => call('subSearch', q), requestList: (i, t) => call('requestList', i, t), requestAdd: (i, t, it) => call('requestAdd', i, t, it), requestSet: (i, t, r, st) => call('requestSet', i, t, r, st), requestDelete: (i, t, r) => call('requestDelete', i, t, r), requestAck: (i, t) => call('requestAck', i, t),
   hubSend: (t, d) => call('hubSend', t, d, CID)
 } : null);
 const URLS = {
@@ -99,7 +99,7 @@ let films = [], metas = {}, showMetas = {}, dirs = [], sig = null, query = '', c
 let view = 'home', person = '', viewArg = '';
 let profiles = [], me = null, token = '';
 const D = {}; // current profile data
-const DEF = { progress: {}, seen: {}, watched: {}, prefs: {}, list: {}, cols: [], ratings: {}, reviews: {}, reviewAt: {}, stats: { time: 0, genres: {}, plays: {}, days: {} }, filmPrefs: {}, queue: [], bookmarks: {}, tags: {}, pnotes: {}, sessions: [], badges: {}, hidden: {}, smart: [], sagaEdit: { out: {}, custom: [] }, dirsOff: {} };
+const DEF = { progress: {}, seen: {}, watched: {}, prefs: {}, list: {}, cols: [], ratings: {}, reviews: {}, reviewAt: {}, stats: { time: 0, genres: {}, plays: {}, days: {} }, filmPrefs: {}, queue: [], bookmarks: {}, tags: {}, pnotes: {}, sessions: [], badges: {}, hidden: {}, smart: [], sagaEdit: { out: {}, custom: [] }, dirsOff: {}, follow: { people: [], seen: {}, noSug: {} } };
 const tokens = store.get('tokens', {});
 const saveTimers = {};
 function saveP(k) {
@@ -295,7 +295,7 @@ function showCard(s) {
   return '<button class="card" data-show="' + esc(s.key) + '">' + art(fake, '<span class="hover-play">' + ICON.info + '</span>' + (rs ? '<span class="rs">★ ' + String(rs.avg).replace('.', ',') + '</span>' : ''), img) +
     '<p class="nm">' + esc(showTitle(s)) + '</p><p class="sm">' + esc(seasons + (seasons > 1 ? ' saisons' : ' saison') + ' · ' + s.eps.length + ' épisode' + (s.eps.length > 1 ? 's' : '')) + '</p></button>';
 }
-function anyCard(x) { return x.dirName ? dirCard(x) : x.films ? sagaCard(x) : x.eps ? showCard(x) : card(x); }
+function anyCard(x) { return x.tf ? tfAny(x) : x.dirName ? dirCard(x) : x.films ? sagaCard(x) : x.eps ? showCard(x) : card(x); }
 function row(key, title, list, sub) {
   if (!list.length) return '';
   return '<section class="row" data-row="' + esc(key) + '"><div class="rh"><h2>' + esc(title) + '<span class="n">' + list.length + '</span></h2>' + (sub || '') + '<div class="nav"><button data-scroll="-1" aria-label="Précédent">' + ICON.left + '</button><button data-scroll="1" aria-label="Suivant">' + ICON.right + '</button></div></div><div class="track">' + list.map(anyCard).join('') + '</div></section>';
@@ -425,6 +425,7 @@ function render() {
   else if (view === 'series') renderSeries();
   else if (view === 'list') renderList();
   else if (view === 'cinema') renderCinema();
+  else if (view === 'mood') renderMood();
   else if (view === 'stats') renderStats();
   else if (view === 'person') renderPerson();
   else if (view === 'saga') renderSaga();
@@ -485,6 +486,7 @@ function renderHome() {
   const newEps = shows.flatMap(s => s.eps).filter(e => !D.watched[e.path] && Date.now() - e.added < 14 * 864e5).sort((a, b) => b.added - a.added);
   const folders = [...new Set(movies.map(f => f.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
   checkBadges();
+  loadSuggest(); followCheck();
   $('#rows').innerHTML = sessBlock() + wrapPromo() +
     row('resume', 'Continuer à regarder', resume) +
     row('queue', 'File d’attente', queueItems()) +
@@ -495,6 +497,8 @@ function renderHome() {
     row('shows', 'Séries', shows.slice().sort((a, b) => b.added - a.added)) +
     row('sagas', 'Sagas', sagas) +
     row('dirs', 'Réalisateurs que tu regardes le plus', directorsRow()) +
+    row('fol', 'Nouveautés de ceux que tu suis', followRow()) +
+    row('sug', 'À ajouter à ta bibliothèque', sugRow()) +
     (D.smart || []).map(x => row('sm' + x.id, x.name, collapseSagas(movies.filter(f => filmMatch(f, x.f)).sort(SORTS[x.f.sort] || SORTS.added)).slice(0, 16), '<button class="btn sec sm" data-smapply="' + esc(x.id) + '">Tout voir</button>')).join('') +
     D.cols.map(c => row('c' + c.id, c.name, colItems(c))).join('') +
     genres.map(g => row('g' + g, g, collapseSagas(movies.filter(f => ((meta(f) || {}).genres || []).includes(g))))).join('') +
@@ -658,11 +662,29 @@ function renderSaga() {
     '<div class="sgrename" id="sgRen" hidden><input class="field" id="sgRenIn" maxlength="60" value="' + esc(sg.name) + '" aria-label="Nom de la saga"><button class="btn pri sm" data-sgrenok="' + esc(sg.key) + '">Enregistrer</button></div>' +
     '<div class="grid sagagrid">' + fs.map(card).join('') + '</div></section>';
 }
+let pfSeq = 0, PERSON = null;
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target && e.target.id === 'moodQ') moodRun(e.target.value); });
 function renderPerson() {
   const n = noAcc(viewArg);
   const has = m => m && ([...(m.cast || []), ...(m.director || [])].some(x => noAcc(x) === n));
   const list = [...movies.filter(f => has(meta(f))), ...shows.filter(s => has(showMeta(s.key)))];
-  $('#rows').innerHTML = '<section class="page"><button class="btn sec sm" data-goto="home">' + ICON.left + 'Retour</button><h1 class="ph">' + esc(viewArg) + '<span class="n">' + list.length + '</span></h1>' + grid(list) + '</section>';
+  const web = api.tmdbPerson && me && !me.kid;
+  $('#rows').innerHTML = '<section class="page"><button class="btn sec sm" data-goto="home">' + ICON.left + 'Retour</button><h1 class="ph">' + esc(viewArg) + '<span class="n">' + list.length + '</span></h1><div id="pHead"></div><div id="pOwn">' + (list.length && web ? '<h2 class="sh">Dans ta bibliothèque</h2>' : '') + grid(list) + '</div><div id="pFil"></div></section>';
+  if (web) loadPersonFil(viewArg, list);
+}
+const followOf = id => ((D.follow || {}).people || []).find(x => x.id === id);
+async function loadPersonFil(name, list) {
+  const seq = ++pfSeq; let p;
+  try { p = await api.tmdbPerson(name, 0); } catch (e) { return; }
+  if (seq !== pfSeq || view !== 'person' || viewArg !== name || !p || !$('#pFil')) return;
+  PERSON = p;
+  const f = followOf(p.id);
+  $('#pHead').innerHTML = '<div class="phead">' + (p.photo ? '<img class="pphoto" alt="" src="' + esc(p.photo) + '">' : '') + '<div><p class="meta">' + esc(p.dept === 'Directing' ? 'Réalisation' : p.dept === 'Acting' ? 'Acteur / actrice' : p.dept) + ' · ' + p.directed.length + ' film' + (p.directed.length > 1 ? 's réalisés' : ' réalisé') + ', ' + p.acted.length + ' rôle' + (p.acted.length > 1 ? 's' : '') + '</p><button class="btn ' + (f ? 'sec' : 'pri') + '" data-follow="' + p.id + '">' + (f ? 'Tu suis · ne plus suivre' : 'Suivre pour être prévenu des sorties') + '</button></div></div>';
+  const ids = new Set([...p.directed, ...p.acted].map(x => x.id));
+  const rest = list.filter(x => x.eps || !ids.has((meta(x) || {}).tmdbId));
+  $('#pOwn').innerHTML = rest.length ? '<h2 class="sh">Autres titres de ta bibliothèque</h2>' + grid(rest) : '';
+  const sec = (title, l) => l.length ? '<h2 class="sh">' + title + '<span class="n">' + l.filter(x => x.owned).length + ' sur ' + l.length + ' dans ta bibliothèque</span></h2><div class="grid">' + l.map(x => tfAny(Object.assign({ tf: 1 }, x))).join('') + '</div>' : '';
+  $('#pFil').innerHTML = sec('Filmographie : réalisation', p.directed) + sec('Filmographie : rôles', p.acted) + '<p class="src">Données TMDB.</p>';
 }
 let renderT = 0;
 function scheduleRender() { clearTimeout(renderT); renderT = setTimeout(() => { if (!hovering && $('#player').hidden) render(); else scheduleRender(); }, 300); }
@@ -732,6 +754,7 @@ function openDetail(f) {
     (m && m.cast.length ? '<p class="cred">Avec : <b>' + people(m.cast) + '</b></p>' : '') +
     (!(pr && pr.audios.length > 1) && langs ? '<p class="cred">Audio : <b>' + esc(langs) + '</b></p>' : '') +
     (f.extSubs.length || (pr && pr.subs.some(s => s.text)) ? '<p class="cred">Sous-titres disponibles, à choisir pendant la lecture</p>' : '') +
+    (m && m.tmdbId && api.tmdbMovie && !(me && me.kid) ? '<div id="xtra" data-xtra="' + m.tmdbId + '"></div>' : '') +
     '<p class="cred">Ajouté le ' + esc(fmtDate(f.added)) + (p ? ' · arrêté à ' + fmtTime(p.t) : '') + '</p>' + filmStat(f) +
     bkSheet(f) +
     privBlock(k) +
@@ -741,6 +764,7 @@ function openDetail(f) {
     '<div class="acts tools">' + (desk ? '<button class="btn sec" data-act="external">Mon lecteur</button><button class="btn sec" data-act="reveal">Afficher dans le dossier</button><button class="btn sec" data-act="poster">Changer l’image</button><button class="btn sec" data-act="fix">Corriger le film</button>' : '<a class="btn sec" href="' + esc(URLS.file(f.path, 0, 1)) + '" download>' + ICON.dl + 'Télécharger sur cet appareil</a>') + '<button class="btn sec" data-hide="' + esc(k) + '">Masquer ce titre</button></div>' +
     '<p class="path desk-only">' + esc(f.path) + '</p></div>';
   openSheet();
+  if (m && m.tmdbId) loadXtra(m.tmdbId);
 }
 function openShow(key, season) {
   const s = showOf(key); if (!s) return;
@@ -806,11 +830,133 @@ function openFix(f, isShow) {
   openSheet();
   go();
 }
+// --- lot E : films TMDB hors bibliothèque, où streamer, notes, suggestions, suivi, ambiances
+const TF = {};
+const tfx = x => { TF[x.id] = Object.assign(TF[x.id] || {}, x); return TF[x.id]; };
+let ownCache = null;
+const ownedFilm = id => { if (!ownCache || ownCache.src !== movies) ownCache = { src: movies, map: new Map(movies.map(f => [(meta(f) || {}).tmdbId, f]).filter(([k]) => k)) }; return ownCache.map.get(id) || null; };
+function tfCard(x) {
+  tfx(x);
+  const fdate = x.date && x.date > new Date().toISOString().slice(0, 10) ? 'Sortie le ' + new Date(x.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) : (x.year || '');
+  const sub = [fdate, x.from ? (() => { const f = ownedFilm(x.from); return f ? 'comme ' + T(f) : ''; })() : '', x.who || ''].filter(Boolean);
+  const extra = '<span class="hover-play">' + ICON.info + '</span><span class="ghosttag">Pas dans ta bibliothèque</span>' + (x.vote ? '<span class="rs">★ ' + x.vote.toFixed(1).replace('.', ',') + '</span>' : '') +
+    (x.sug ? '<span class="tfask" role="button" data-tfask="' + x.id + '">Demander</span><span class="nosug" role="button" aria-label="Pas intéressé" title="Pas intéressé" data-nosug="' + x.id + '">' + ICON.close + '</span>' : '');
+  return '<button class="card tfc" data-tf="' + x.id + '">' + art({ ptitle: x.title, pyear: x.year, path: '' }, extra, x.backdrop || x.poster || '') + '<p class="nm">' + esc(x.title) + '</p><p class="sm">' + sub.map(esc).join(' · ') + '</p></button>';
+}
+const tfAny = x => { const f = ownedFilm(x.id); return f ? card(f) : tfCard(x); };
+function provHtml(d) {
+  const pv = d.providers || {}, line = (l, n) => n.length ? '<p class="cred">' + l + ' : <b>' + n.map(esc).join(', ') + '</b></p>' : '';
+  const any = (pv.flatrate || []).length || (pv.rent || []).length || (pv.buy || []).length;
+  const r = d.ratings, rt = r && !r.error ? [r.imdb ? 'IMDb ' + r.imdb.replace('/10', '').replace('.', ',') + '/10' + (r.votes ? ' (' + r.votes + ' votes)' : '') : '', r.rt ? 'Rotten Tomatoes ' + r.rt : '', r.mc ? 'Metacritic ' + r.mc : ''].filter(Boolean) : [];
+  return (rt.length ? '<p class="cred">Notes : <b>' + rt.map(esc).join(' · ') + '</b></p>' : r && r.error ? '<p class="cred">Notes IMDb indisponibles : ' + esc(r.error) + '</p>' : '') +
+    (any ? line('En streaming', pv.flatrate || []) + line('À la location', pv.rent || []) + line('À l’achat', pv.buy || []) : '<p class="cred">Aucun service de streaming français connu pour ce film.</p>') +
+    '<p class="src">Disponibilité : JustWatch via TMDB' + (rt.length ? ' · notes : OMDb' : '') + '</p>';
+}
+function loadXtra(id) {
+  if (!api.tmdbMovie || !id || (me && me.kid)) return;
+  api.tmdbMovie(id).then(d => { const b = $('#xtra'); if (b && Number(b.dataset.xtra) === id) b.innerHTML = provHtml(d); }).catch(() => {});
+}
+let tfCur = 0;
+async function openTfilm(id) {
+  const own = ownedFilm(id); if (own) { closeAll(); openDetail(own); return; }
+  const h = TF[id] || { id, title: '…' };
+  tfCur = id; current = null;
+  const head = d => '<button class="icon x" data-close aria-label="Fermer">' + ICON.close + '</button><div class="fix cine"><div class="cinerow">' + (d.poster ? '<img alt="" src="' + esc(d.poster) + '">' : '<div class="ph"></div>') + '<div><h3>' + esc(d.title) + '</h3>';
+  $('#sheet').innerHTML = head(h) + '<p class="meta">' + esc(h.date ? 'Sortie le ' + new Date(h.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : h.year || '') + '</p><p class="meta" id="tfw">Chargement…</p></div></div></div>';
+  openSheet();
+  let d; try { d = await api.tmdbMovie(id); } catch (e) { d = null; }
+  if (tfCur !== id || !$('#detail').classList.contains('on')) return;
+  if (!d) { $('#tfw').textContent = 'Infos indisponibles (connexion ou clé TMDB).'; return; }
+  tfx({ id, title: d.title, year: d.year, date: d.date, poster: d.poster });
+  if (d.owned) { const f = ownedFilm(id); if (f) { closeAll(); openDetail(f); return; } }
+  const asked = RQ.list.some(r => r.tmdbId === id && r.status === 'pending');
+  const line = [d.date ? (d.date > new Date().toISOString().slice(0, 10) ? 'Sortie le ' : '') + new Date(d.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : '', d.runtime ? fmtRun(d.runtime) : '', d.vote ? ICON.star + ' ' + d.vote.toFixed(1).replace('.', ',') + '/10' : ''].filter(Boolean);
+  const pl = l => l.map(x => '<button class="plink" data-person="' + esc(x.name) + '">' + esc(x.name) + '</button>').join(', ');
+  $('#sheet').innerHTML = head(d) + '<p class="meta">' + line.map(x => String(x).startsWith('<') ? x : esc(x)).join(' · ') + '</p>' +
+    (d.genres.length ? '<div class="tags">' + d.genres.map(g => '<span>' + esc(g) + '</span>').join('') + '</div>' : '') +
+    '<div class="acts" style="margin-top:14px"><button class="btn pri" data-tfask="' + id + '"' + (asked ? ' disabled' : '') + '>' + (asked ? 'Déjà demandé' : 'Demander ce film') + '</button>' + (desk ? '<button class="btn sec" data-tmdbpage="' + id + '">Voir sur TMDB</button>' : '') + '</div>' +
+    (d.overview ? '<p class="over">' + esc(d.overview) + '</p>' : '') +
+    (d.directors.length ? '<p class="cred">Réalisation : <b>' + pl(d.directors) + '</b></p>' : '') + (d.cast.length ? '<p class="cred">Avec : <b>' + pl(d.cast) + '</b></p>' : '') +
+    '<div id="xtra" data-xtra="' + id + '">' + provHtml(d) + '</div></div></div></div>';
+}
 function openCine(id) {
   const x = cinema && [...cinema.now, ...cinema.soon].find(c => c.id === id); if (!x) return;
-  $('#sheet').innerHTML = '<button class="icon x" data-close aria-label="Fermer">' + ICON.close + '</button><div class="fix cine"><div class="cinerow">' + (x.poster ? '<img alt="" src="' + esc(x.poster) + '">' : '') + '<div><h3>' + esc(x.title) + '</h3><p class="meta">' + esc(x.date ? 'Sortie le ' + new Date(x.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : '') + (x.vote ? ' · ★ ' + x.vote.toFixed(1).replace('.', ',') : '') + '</p><p class="over">' + esc(x.overview || 'Pas de résumé.') + '</p>' +
-    (desk ? '<div class="acts"><button class="btn sec" data-tmdbpage="' + x.id + '">Voir sur TMDB</button></div>' : '') + '</div></div></div>';
-  openSheet();
+  tfx({ id: x.id, title: x.title, date: x.date, year: (x.date || '').slice(0, 4), poster: x.poster, vote: x.vote });
+  openTfilm(id);
+}
+async function askFilm(id, btn) {
+  const x = TF[id]; if (!x || !me) return;
+  try {
+    const r = await api.requestAdd(me.id, token, { tmdbId: id, title: x.title, year: x.year, poster: x.poster });
+    toast(r.have ? 'Déjà dans la bibliothèque' : r.dup ? 'Déjà demandé' : 'Demande envoyée : ' + x.title);
+    await loadRequests();
+    if (btn && btn.matches('button')) { btn.disabled = true; btn.textContent = 'Déjà demandé'; }
+  } catch (e) { toast(e.message || 'Demande impossible'); }
+}
+// suggestions d'acquisition
+const SUG = { list: [], key: '', at: 0, busy: false };
+function sugSeeds() {
+  const score = f => (D.ratings[keyOf(f.rep || f)] || 0) * 1e13 + (D.seen[f.path] || 0);
+  return movies.filter(f => meta(f) && ((D.ratings[keyOf(f.rep || f)] || 0) >= 4 || (D.watched[f.path] && Date.now() - (D.seen[f.path] || 0) < 120 * 864e5))).sort((a, b) => score(b) - score(a)).slice(0, 6).map(f => meta(f).tmdbId);
+}
+async function loadSuggest() {
+  if (!me || me.kid || !api.tmdbSuggest || SUG.busy) return;
+  const ids = sugSeeds(), key = ids.join(',');
+  if (!ids.length || (key === SUG.key && Date.now() - SUG.at < 6 * 3600e3)) return;
+  SUG.busy = true; SUG.key = key; SUG.at = Date.now();
+  try { SUG.list = await api.tmdbSuggest(ids); } catch (e) { SUG.list = []; }
+  SUG.busy = false;
+  if (view === 'home' && !query) scheduleRender();
+}
+const sugRow = () => me && me.kid ? [] : SUG.list.filter(x => !(D.follow.noSug || {})[x.id] && !ownedFilm(x.id)).slice(0, 16).map(x => Object.assign({ tf: 1, sug: 1 }, x));
+// suivre un réalisateur ou un acteur
+const FOL = { news: [], at: 0, busy: false };
+const followRow = () => me && me.kid ? [] : FOL.news.filter(x => !ownedFilm(x.id)).map(x => Object.assign({ tf: 1 }, x));
+async function followCheck(force) {
+  if (!me || me.kid || !api.tmdbPerson || FOL.busy) return;
+  const fp = (D.follow || {}).people || [];
+  if (!fp.length) { FOL.news = []; return; }
+  if (!force && Date.now() - FOL.at < 6 * 3600e3) return;
+  FOL.busy = true; FOL.at = Date.now();
+  const iso = t => new Date(t).toISOString().slice(0, 10), today = iso(Date.now()), since = iso(Date.now() - 30 * 864e5), lim = iso(Date.now() + 120 * 864e5);
+  const out = new Map();
+  for (const pp of fp) {
+    let p; try { p = await api.tmdbPerson(pp.name, pp.id); } catch (e) { continue; }
+    if (!p) continue;
+    const l = pp.dept === 'Directing' ? p.directed : pp.dept === 'Acting' ? p.acted : [...p.directed, ...p.acted];
+    for (const x of l) if (x.date && x.date >= since && x.date <= lim && !x.owned && !out.has(x.id)) out.set(x.id, Object.assign({}, x, { who: pp.name }));
+  }
+  FOL.busy = false;
+  FOL.news = [...out.values()].sort((a, b) => b.date.localeCompare(a.date));
+  const fresh = FOL.news.filter(x => x.date <= today && !D.follow.seen[x.id]);
+  if (fresh.length) {
+    for (const x of fresh) D.follow.seen[x.id] = Date.now();
+    saveP('follow');
+    const msg = fresh.length === 1 ? 'Nouveau film de ' + fresh[0].who + ' : ' + fresh[0].title : fresh.length + ' nouveautés de ceux que tu suis (' + fresh[0].title + '…)';
+    toast(msg);
+    if (desk && desk.notifyDesktop && !document.hasFocus()) desk.notifyDesktop('Sortie à ne pas rater', msg, fresh[0].id);
+  }
+  if (view === 'home' && !query) scheduleRender();
+}
+setInterval(() => followCheck(), 30 * 60e3);
+// ambiances
+const AMBIS = [['Feel good', 'feel good'], ['Braquage', 'heist'], ['Road trip', 'road trip'], ['Voyage dans le temps', 'time travel'], ['Retournement final', 'twist ending'], ['Passage à l’âge adulte', 'coming of age'], ['Dystopie', 'dystopia'], ['Survie', 'survival'], ['Vengeance', 'revenge'], ['Enquête', 'murder mystery'], ['Inspiré de faits réels', 'based on true story'], ['Huis clos', 'claustrophobia'], ['Amitié', 'friendship'], ['Années 80', '1980s'], ['Found footage', 'found footage'], ['Espace', 'space']];
+const AMB = { q: '', res: null, busy: false, err: '' };
+function renderMood() {
+  const box = $('#rows');
+  if (!api.tmdbMood || (me && me.kid)) { box.innerHTML = '<section class="page"><h1 class="ph">Ambiances</h1><p class="empty">Indisponible.</p></section>'; return; }
+  const r = AMB.res;
+  const own = r ? r.list.filter(x => ownedFilm(x.id)) : [], other = r ? r.list.filter(x => !ownedFilm(x.id)) : [];
+  box.innerHTML = '<section class="page"><h1 class="ph">Ambiances</h1><p class="meta">Cherche un film par ambiance ou par thème. Les mots-clés TMDB sont surtout en anglais.</p>' +
+    '<div class="moodbar">' + AMBIS.map(m => '<button class="chip" data-mood="' + esc(m[1]) + '" aria-pressed="' + (AMB.q === m[1]) + '">' + esc(m[0]) + '</button>').join('') + '</div>' +
+    '<div class="moodq"><input class="field" id="moodQ" maxlength="60" placeholder="Un mot-clé : time loop, small town, cult film…" value="' + esc(AMB.q) + '"><button class="btn pri" id="moodGo">Chercher</button></div>' +
+    (AMB.busy ? '<p class="empty">Recherche…</p>' : AMB.err ? '<p class="empty">' + esc(AMB.err) + '</p>' : r ? (r.list.length ? (own.length ? '<h2 class="sh">Dans ta bibliothèque<span class="n">' + own.length + '</span></h2><div class="grid">' + own.map(x => card(ownedFilm(x.id))).join('') + '</div>' : '') + (other.length ? '<h2 class="sh">À découvrir<span class="n">' + other.length + '</span></h2><div class="grid">' + other.map(x => tfCard(Object.assign({ tf: 1 }, x))).join('') + '</div>' : '') + (r.keywords.length ? '<p class="src">Mots-clés TMDB : ' + esc(r.keywords.join(', ')) + '</p>' : '') : '<p class="empty">Aucun film pour cette recherche. Essaie le mot en anglais.</p>') : '') + '</section>';
+}
+async function moodRun(q) {
+  q = String(q || '').trim(); if (!q) return;
+  AMB.q = q; AMB.busy = true; AMB.err = ''; AMB.res = null; if (view === 'mood') renderMood();
+  try { AMB.res = await api.tmdbMood(q); } catch (e) { AMB.err = /no key/.test(e.message) ? 'Ajoute une clé TMDB dans les réglages.' : 'Recherche impossible (connexion ou clé TMDB).'; }
+  AMB.busy = false; if (view === 'mood') renderMood();
 }
 
 // =====================================================================
@@ -2064,6 +2210,7 @@ async function openSettings() {
   $('#dirList').innerHTML = dirs.map(d => '<div class="dirrow"><span>' + esc(d) + '</span><button class="btn sec sm" data-diroff="' + esc(d) + '" aria-pressed="' + !(D.dirsOff && D.dirsOff[d]) + '" title="Visible ou masqué pour le profil actuel">' + (D.dirsOff && D.dirsOff[d] ? 'Masqué pour moi' : 'Visible pour moi') + '</button><button class="btn sec sm" data-opendir="' + esc(d) + '">Ouvrir</button>' + (dirs.length > 1 ? '<button class="btn sec sm" data-rmdir="' + esc(d) + '">Retirer</button>' : '') + '</div>').join('');
   $('#keyIn').placeholder = s.tmdbKey === 'perso' ? 'Ta clé perso est utilisée' : 'Clé intégrée utilisée';
   $('#osIn').placeholder = s.osKey ? 'Clé enregistrée' : 'Aucune clé';
+  $('#omdbIn').placeholder = s.omdbKey ? 'Clé enregistrée' : 'Aucune clé';
   $$('[data-opt]').forEach(b => b.setAttribute('aria-checked', String(!!s[b.dataset.opt])));
   $('#adminOpen').hidden = !isAdmin();
   $('#ver').textContent = 'Blush ' + s.version + ' · encodage vidéo : ' + (s.gpu === 'processeur' ? 'processeur' : 'carte graphique (' + s.gpu.replace('h264_', '') + ')');
@@ -2116,6 +2263,7 @@ if (desk) {
     if (on && !r.lan) toast('Le partage n’a pas pu démarrer (port 8686 occupé ?)');
   };
   $('#saveKey').onclick = async () => { await desk.setTmdbKey($('#keyIn').value); $('#keyIn').value = ''; toast('Clé enregistrée, mise à jour des infos…'); openSettings(); };
+  $('#saveOmdb').onclick = async () => { await desk.setOmdbKey($('#omdbIn').value); $('#omdbIn').value = ''; toast('Clé OMDb enregistrée'); openSettings(); };
   $('#saveOs').onclick = async () => { await desk.setOsKey($('#osIn').value); $('#osIn').value = ''; toast('Clé OpenSubtitles enregistrée'); openSettings(); };
   $('#addDir').onclick = async () => { const r = await desk.addFolder(); if (r) { dirs = r; sig = null; await scan(); openSettings(); toast('Dossier ajouté'); } };
   $('#backupOut').onclick = async () => { if (await desk.backupExport()) toast('Sauvegarde enregistrée'); };
@@ -2850,6 +2998,7 @@ $('#reqs').addEventListener('click', async e => {
 if (desk) {
   desk.on('requests-changed', () => { loadRequests(); ackRequests(); });
   desk.on('open-requests', () => openRequests());
+  desk.on('open-tfilm', id => { closeAll(); openTfilm(id); });
   desk.on('open-film', id => { const f = films.find(x => x.id === id); if (f) { closeAll(); if (f.ep) openShow(f.ep.key); else openDetail(f); } });
 }
 
@@ -3050,6 +3199,17 @@ document.addEventListener('click', async e => {
   if (fs) { const s = showOf(fs.dataset.fixshow); if (s) openFix({ key: s.key, name: s.name }, true); return; }
   const ts = e.target.closest('[data-tmdbshow]');
   if (ts) { ts.disabled = true; await desk.tmdbShowSet(ts.dataset.tmdbshow, Number(ts.dataset.tid)); toast('Série corrigée, mise à jour en cours…'); closeAll(); return; }
+  const ta = e.target.closest('[data-tfask]'); if (ta) { e.stopPropagation(); askFilm(Number(ta.dataset.tfask), ta); return; }
+  const ns = e.target.closest('[data-nosug]'); if (ns) { e.stopPropagation(); D.follow.noSug[ns.dataset.nosug] = 1; saveP('follow'); render(); return; }
+  const tf = e.target.closest('[data-tf]'); if (tf) { openTfilm(Number(tf.dataset.tf)); return; }
+  const fo = e.target.closest('[data-follow]');
+  if (fo && PERSON) {
+    const i = D.follow.people.findIndex(x => x.id === PERSON.id);
+    if (i >= 0) { D.follow.people.splice(i, 1); toast('Tu ne suis plus ' + PERSON.name); } else { D.follow.people.push({ id: PERSON.id, name: PERSON.name, dept: PERSON.dept }); toast('Tu suis ' + PERSON.name + ', je te prévins des sorties'); }
+    saveP('follow'); fo.className = 'btn ' + (i >= 0 ? 'pri' : 'sec'); fo.textContent = i >= 0 ? 'Suivre pour être prévenu des sorties' : 'Tu suis · ne plus suivre'; followCheck(true); return;
+  }
+  const md = e.target.closest('[data-mood]'); if (md) { moodRun(md.dataset.mood); return; }
+  if (e.target.closest('#moodGo')) { moodRun($('#moodQ').value); return; }
   const ci = e.target.closest('[data-cine]');
   if (ci) { openCine(Number(ci.dataset.cine)); return; }
   const tp = e.target.closest('[data-tmdbpage]');

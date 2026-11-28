@@ -25,6 +25,7 @@
     <button data-view="series">Séries</button>
     <button data-view="list">Ma liste</button>
     <button data-view="cinema">Au cinéma</button>
+    <button data-view="mood">Ambiances</button>
     <button data-view="stats">Stats</button>
   </nav>
   <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="« action années 90 », « avec Jennifer Lawrence »…" autocomplete="off" aria-label="Rechercher"></label>
@@ -85,6 +86,9 @@
       <label for="osIn">Clé OpenSubtitles (sous-titres automatiques)</label>
       <div class="pickrow"><input id="osIn" type="password" spellcheck="false" placeholder="Aucune clé"><button class="btn sec" id="saveOs">Enregistrer</button></div>
       <p>Clé gratuite : crée un compte sur opensubtitles.com puis « API consumers » > « New consumer ».</p>
+      <label for="omdbIn">Clé OMDb (notes IMDb et Rotten Tomatoes)</label>
+      <div class="pickrow"><input id="omdbIn" type="password" spellcheck="false" placeholder="Aucune clé"><button class="btn sec" id="saveOmdb">Enregistrer</button></div>
+      <p>Clé gratuite sur omdbapi.com (1 000 requêtes par jour). Sans clé, les notes ne s’affichent pas.</p>
     </div>
     <h4>Affichage</h4>
     <div class="toggle-row"><button class="switch" data-local="trailer" role="switch" aria-checked="true"><i></i></button><span>Bande-annonce automatique sur l’accueil</span></div>

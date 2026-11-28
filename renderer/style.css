@@ -780,3 +780,21 @@ body.gp .card:focus{transform:scale(1.04)}
 .renlist .bfimg{width:46px;aspect-ratio:2/3;object-fit:cover;border-radius:6px;margin-bottom:4px}
 #histOut{margin-top:6px}
 #histOut details{margin-top:8px}
+
+/* lot E */
+.tfc .art{outline:1.5px dashed color-mix(in srgb,var(--pink) 55%,transparent);outline-offset:-1.5px}
+.tfc .art img{filter:saturate(.75)}
+.ghosttag{position:absolute;left:8px;top:8px;background:#000a;color:#fff;font-size:11px;padding:2px 8px;border-radius:10px}
+.tfask{position:absolute;left:8px;bottom:8px;background:var(--pink);color:#1a0610;font-weight:700;font-size:12px;padding:4px 10px;border-radius:12px;cursor:pointer}
+.nosug{position:absolute;right:8px;top:8px;width:24px;height:24px;border-radius:50%;background:#000a;color:#fff;display:grid;place-items:center;cursor:pointer;opacity:0;transition:opacity .2s}
+.nosug svg{width:12px;height:12px}
+.tfc:hover .nosug,.tfc:focus-visible .nosug{opacity:1}
+.phead{display:flex;gap:16px;align-items:center;margin:4px 0 14px}
+.pphoto{width:72px;height:72px;border-radius:50%;object-fit:cover}
+.moodbar{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.chip{background:var(--fill);border:1px solid transparent;color:inherit;border-radius:16px;padding:6px 14px;font-size:14px}
+.chip[aria-pressed=true]{background:var(--pink);color:#1a0610;font-weight:600}
+.moodq{display:flex;gap:10px;margin:0 0 6px;max-width:560px}
+.moodq .field{flex:1}
+.nosug:focus-visible,.tfask:focus-visible{outline:2px solid #fff}
+.sh .n{margin-left:10px;color:var(--mute);font-size:14px;font-weight:400}

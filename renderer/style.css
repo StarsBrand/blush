@@ -706,3 +706,16 @@ body.gp :focus{outline:3px solid var(--pink);outline-offset:3px;border-radius:8p
 body.gp .card:focus{transform:scale(1.04)}
 #gHours{flex:0 0 160px;width:160px}
 #admin .pickrow .btn{flex:none}
+
+/* sagas */
+.card.saga{padding-top:14px;margin-top:-14px}
+.card.saga .stk{position:relative}
+.card.saga .stk::before,.card.saga .stk::after{content:'';position:absolute;border-radius:12px;background:color-mix(in srgb,var(--card) 70%,var(--pink) 30%)}
+.card.saga .stk::before{left:5%;right:5%;top:-7px;bottom:50%;opacity:.75}
+.card.saga .stk::after{left:10%;right:10%;top:-14px;bottom:60%;opacity:.4}
+.card.saga .art{z-index:1}
+.saga .sgh{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.saga .sgh h4{margin:0}
+.sagagrid{counter-reset:sg}
+.sagagrid .card{counter-increment:sg;position:relative}
+.sagagrid .card::before{content:counter(sg);position:absolute;z-index:3;top:-8px;left:-8px;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--pink);color:#1a0610;font:700 14px Sora,sans-serif;box-shadow:0 4px 10px -2px #0008}

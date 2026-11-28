@@ -154,6 +154,7 @@ function visible(f) {
 
 // Movies grouped by identity (same film in several files = versions), episodes grouped by show
 let movies = [], shows = [];
+let sagas = [], sagaIdx = new Map(), sagaBack = 'films';
 function bestOf(list) { return list.slice().sort((a, b) => ((b.probe || {}).height || 0) - ((a.probe || {}).height || 0) || b.size - a.size)[0]; }
 function buildIndex() {
   const groups = new Map();
@@ -172,6 +173,59 @@ function buildIndex() {
     sm.get(f.ep.key).eps.push(f);
   }
   shows = [...sm.values()].map(s => { s.eps.sort((a, b) => a.ep.s - b.ep.s || a.ep.e - b.ep.e); s.added = Math.max(...s.eps.map(e => e.added)); return s; });
+  buildSagas();
+}
+// Sagas : collection TMDB quand elle existe, sinon regroupement par début de titre
+const SG_STOP = new Set(['le', 'la', 'les', 'l', 'un', 'une', 'de', 'des', 'du', 'd', 'et', 'a', 'au', 'aux', 'the', 'of', 'and', 'an', 'en', 'sur', 'dans']);
+const sgToks = t => noAcc(t).split(/[^a-z0-9]+/).filter(w => w && !SG_STOP.has(w));
+const sgNorm = w => noAcc(w).replace(/[^a-z0-9]/g, '');
+const sgClean = n => { const r = String(n || '').replace(/\s*[-–:]?\s*\(?(saga|collection|trilogie|franchise|anthologie)\)?\s*$/i, '').replace(/^(la |le |les )?(saga|collection|trilogie)\s+(de |du |des |d['’])?/i, '').trim(); return r || String(n || ''); };
+const sgKey = f => { const m = meta(f); return (m && m.release) || (Y(f) ? Y(f) + '-00-00' : '9999'); };
+const sgOrder = (a, b) => sgKey(a).localeCompare(sgKey(b)) || T(a).localeCompare(T(b), 'fr', { numeric: true });
+function sgPrefixName(list) {
+  const ws = list.map(f => String(T(f)).split(/\s+/).filter(Boolean));
+  const max = Math.min(...ws.map(w => w.length)); let n = 0;
+  for (; n < max; n++) { const k = sgNorm(ws[0][n]); if (!ws.every(w => sgNorm(w[n]) === k)) break; }
+  const out = ws[0].slice(0, n);
+  while (out.length) { const k = sgNorm(out[out.length - 1]); if (!k || SG_STOP.has(k) || /^(\d+|i{1,3}|iv|vi{0,3}|ix|x)$/.test(k)) out.pop(); else break; }
+  return out.join(' ').replace(/[\s:–—-]+$/, '') || String(T(list[0]));
+}
+function buildSagas() {
+  sagas = []; sagaIdx = new Map();
+  const used = new Set(), byCol = new Map();
+  for (const f of movies) { const m = meta(f); if (m && m.collection) { const l = byCol.get(m.collection.id) || []; l.push(f); byCol.set(m.collection.id, l); } }
+  const add = (key, name, list) => { const sg = { key, name, films: list.slice().sort(sgOrder), added: Math.max(...list.map(f => f.added)) }; sagas.push(sg); for (const f of list) { sagaIdx.set(f.id, sg); used.add(f.id); } };
+  const tm = [];
+  for (const [id, l] of byCol) if (l.length >= 2) { const name = sgClean(meta(l[0]).collection.name); tm.push({ key: 'c' + id, name, list: l, tk: sgToks(name) }); }
+  // un film sans fiche rejoint la saga TMDB dont son titre commence par le nom
+  const inTm = new Set(tm.flatMap(g => g.list.map(f => f.id))), rest = [];
+  for (const f of movies) {
+    if (inTm.has(f.id)) continue;
+    const t = sgToks(T(f)), g = tm.find(x => x.tk.length && x.tk.every((w, i) => t[i] === w) && (x.tk.length >= 2 || x.tk[0].length >= 5));
+    if (g) g.list.push(f); else rest.push(f);
+  }
+  for (const g of tm) add(g.key, g.name, g.list);
+  const tk = new Map(rest.map(f => [f.id, sgToks(T(f))])), par = new Map(rest.map(f => [f.id, f.id]));
+  const find = x => { while (par.get(x) !== x) { par.set(x, par.get(par.get(x))); x = par.get(x); } return x; };
+  const buckets = new Map();
+  for (const f of rest) { const w = tk.get(f.id)[0]; if (!w) continue; if (!buckets.has(w)) buckets.set(w, []); buckets.get(w).push(f); }
+  for (const l of buckets.values()) for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
+    const a = tk.get(l[i].id), b = tk.get(l[j].id); let c = 0;
+    while (c < a.length && c < b.length && a[c] === b[c]) c++;
+    if (c >= 2 || (c === Math.min(a.length, b.length) && c >= 1 && a[0].length >= 5)) par.set(find(l[i].id), find(l[j].id));
+  }
+  const cl = new Map();
+  for (const f of rest) { const r = find(f.id); if (!cl.has(r)) cl.set(r, []); cl.get(r).push(f); }
+  for (const l of cl.values()) if (l.length >= 2) { const name = sgPrefixName(l); add('t' + (sgNorm(name) || l[0].id), name, l); }
+  sagas.sort((a, b) => b.added - a.added);
+}
+function collapseSagas(list) {
+  if (!store.get('sagas', true)) return list;
+  const cnt = new Map();
+  for (const f of list) { const sg = sagaIdx.get(f.id); if (sg) cnt.set(sg, (cnt.get(sg) || 0) + 1); }
+  const done = new Set(), out = [];
+  for (const f of list) { const sg = sagaIdx.get(f.id); if (sg && cnt.get(sg) >= 2) { if (!done.has(sg)) { done.add(sg); out.push(sg); } } else out.push(f); }
+  return out;
 }
 const showOf = key => shows.find(s => s.key === key);
 const showTitle = s => showMeta(s.key) ? showMeta(s.key).title : s.name;
@@ -228,17 +282,20 @@ function showCard(s) {
   return '<button class="card" data-show="' + esc(s.key) + '">' + art(fake, '<span class="hover-play">' + ICON.info + '</span>' + (rs ? '<span class="rs">★ ' + String(rs.avg).replace('.', ',') + '</span>' : ''), img) +
     '<p class="nm">' + esc(showTitle(s)) + '</p><p class="sm">' + esc(seasons + (seasons > 1 ? ' saisons' : ' saison') + ' · ' + s.eps.length + ' épisode' + (s.eps.length > 1 ? 's' : '')) + '</p></button>';
 }
-function anyCard(x) { return x.eps ? showCard(x) : card(x); }
+function anyCard(x) { return x.films ? sagaCard(x) : x.eps ? showCard(x) : card(x); }
 function row(key, title, list, sub) {
   if (!list.length) return '';
   return '<section class="row" data-row="' + esc(key) + '"><div class="rh"><h2>' + esc(title) + '<span class="n">' + list.length + '</span></h2>' + (sub || '') + '<div class="nav"><button data-scroll="-1" aria-label="Précédent">' + ICON.left + '</button><button data-scroll="1" aria-label="Suivant">' + ICON.right + '</button></div></div><div class="track">' + list.map(anyCard).join('') + '</div></section>';
 }
 const grid = list => list.length ? '<div class="grid">' + list.map(anyCard).join('') + '</div>' : '';
-function sagaOf(f) {
-  const m = meta(f);
-  if (!m || !m.collection) return [];
-  return movies.filter(x => { const mx = meta(x); return mx && mx.collection && mx.collection.id === m.collection.id; })
-    .sort((a, b) => (meta(a).release || '').localeCompare(meta(b).release || ''));
+const sgRun = fs => { const r = fs.map(f => (meta(f) || {}).runtime || 0); return r.every(Boolean) ? r.reduce((n, x) => n + x, 0) : 0; };
+const sagaOf = f => { const sg = sagaIdx.get((f.rep || f).id); return sg ? sg.films : []; };
+function sagaCard(sg) {
+  const fs = sg.films, seen = fs.filter(f => D.watched[f.path]).length, p = seen / fs.length * 100;
+  const ys = fs.map(f => Number(Y(f))).filter(Boolean), y0 = Math.min(...ys), y1 = Math.max(...ys), yr = ys.length ? (y0 === y1 ? String(y0) : y0 + ' à ' + y1) : '';
+  const tot = sgRun(fs);
+  const extra = '<span class="hover-play">' + ICON.info + '</span><span class="qb">' + fs.length + ' films</span>' + (seen ? '<span class="prog"><i style="width:' + p.toFixed(1) + '%"></i></span>' : '');
+  return '<button class="card saga" data-saga="' + esc(sg.key) + '"><div class="stk">' + art(fs[0], extra) + '</div><p class="nm">' + esc(sg.name) + '</p><p class="sm">' + [yr, seen ? seen + '/' + fs.length + ' vus' : fmtRun(tot)].filter(Boolean).map(esc).join(' · ') + '</p></button>';
 }
 function nextOf(f) {
   if (f.ep) { const s = showOf(f.ep.key); if (!s) return null; const i = s.eps.findIndex(x => x.id === f.id); return i >= 0 && i < s.eps.length - 1 ? s.eps[i + 1] : null; }
@@ -303,7 +360,7 @@ function smartSearch(q) {
   return items.map(x => {
     const isShow = !!x.eps;
     const m = isShow ? showMeta(x.key) || {} : meta(x) || {};
-    const title = noAcc([isShow ? showTitle(x) : T(x), m.original, isShow ? x.name : x.ptitle, m.collection && m.collection.name, ((D.tags || {})[isShow ? 's:' + x.key : 'f:' + x.path] || []).join(' ')].join(' '));
+    const title = noAcc([isShow ? showTitle(x) : T(x), m.original, isShow ? x.name : x.ptitle, (!isShow && (sagaIdx.get(x.id) || {}).name) || (m.collection && m.collection.name), ((D.tags || {})[isShow ? 's:' + x.key : 'f:' + x.path] || []).join(' ')].join(' '));
     const year = Number(isShow ? m.year : Y(x)) || 0;
     const ppl = noAcc([...(m.cast || []), ...(m.director || [])].join(' | '));
     if (crit.genres.length && !crit.genres.every(g => (m.genres || []).includes(g))) return null;
@@ -357,6 +414,7 @@ function render() {
   else if (view === 'cinema') renderCinema();
   else if (view === 'stats') renderStats();
   else if (view === 'person') renderPerson();
+  else if (view === 'saga') renderSaga();
   $$('.row[data-row] .track').forEach(t => { const k = t.closest('.row').dataset.row; if (keep[k]) t.scrollLeft = keep[k]; });
   focusFix();
 }
@@ -407,9 +465,6 @@ function renderHome() {
   const resume = all.filter(f => progress[f.id]).sort((a, b) => progress[b.id].at - progress[a.id].at);
   const byAdded = movies.slice().sort((a, b) => b.added - a.added);
   renderHero(resume[0] || byAdded[0] || (shows[0] && showResume(shows[0])));
-  const sagas = new Map();
-  for (const f of movies) { const m = meta(f); if (m && m.collection && !sagas.has(m.collection.id)) sagas.set(m.collection.id, f); }
-  const sagaRows = [...sagas.values()].map(f => { const list = sagaOf(f); return list.length >= 2 ? row('s' + meta(f).collection.id, meta(f).collection.name, list) : ''; }).join('');
   const genreCount = new Map();
   for (const f of movies) for (const g of ((meta(f) || {}).genres || [])) genreCount.set(g, (genreCount.get(g) || 0) + 1);
   const genres = [...genreCount.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([g]) => g);
@@ -421,15 +476,15 @@ function renderHome() {
     row('resume', 'Continuer à regarder', resume) +
     row('queue', 'File d’attente', queueItems()) +
     row('mylist', 'Ma liste', listItems()) +
-    row('new', 'Ajoutés récemment', byAdded.slice(0, 16)) +
+    row('new', 'Ajoutés récemment', collapseSagas(byAdded).slice(0, 16)) +
     recommendations().map((r, i) => row('rec' + i, 'Parce que tu as regardé ' + T(r.src), r.list)).join('') +
     row('newep', 'Nouveaux épisodes', newEps.slice(0, 16)) +
     row('shows', 'Séries', shows.slice().sort((a, b) => b.added - a.added)) +
-    sagaRows +
+    row('sagas', 'Sagas', sagas) +
     D.cols.map(c => row('c' + c.id, c.name, colItems(c))).join('') +
-    genres.map(g => row('g' + g, g, movies.filter(f => ((meta(f) || {}).genres || []).includes(g)))).join('') +
+    genres.map(g => row('g' + g, g, collapseSagas(movies.filter(f => ((meta(f) || {}).genres || []).includes(g))))).join('') +
     row('seen', 'Regardés récemment', recentSeen.slice(0, 16)) +
-    folders.map(n => row('f' + n, n, movies.filter(f => f.folder === n))).join('') +
+    folders.map(n => row('f' + n, n, collapseSagas(movies.filter(f => f.folder === n)))).join('') +
     (!movies.length && !shows.length ? '' : '<section class="row more"><button class="btn sec" data-goto="films">Tous les films (' + movies.length + ')</button>' + (shows.length ? '<button class="btn sec" data-goto="series">Toutes les séries (' + shows.length + ')</button>' : '') + '</section>');
 }
 let trailerT = 0;
@@ -498,7 +553,7 @@ function renderFilms() {
     sel('status', 'Statut', [['', 'Tous'], ['unseen', 'Pas vus'], ['progress', 'En cours'], ['seen', 'Vus']]) +
     sel('note', 'Note', [['', 'Toutes'], ['6', '6+'], ['7', '7+'], ['8', '8+']]) +
     sel('sort', 'Trier par', [['added', 'Ajout récent'], ['az', 'A à Z'], ['year', 'Année'], ['note', 'Note'], ['len', 'Durée']]) +
-    '</div>' + (list.length ? grid(list) : '<p class="empty">Aucun film avec ces filtres.</p>') + '</section>';
+    '</div>' + (list.length ? grid(collapseSagas(list)) : '<p class="empty">Aucun film avec ces filtres.</p>') + '</section>';
 }
 document.addEventListener('change', e => { const s = e.target.closest('[data-fil]'); if (s) { FIL[s.dataset.fil] = s.value; render(); } });
 
@@ -546,6 +601,19 @@ function renderStats() {
     '<div class="statgrid"><div><h2 class="sh">30 derniers jours</h2><div class="days">' + days.map(([d, s]) => '<i title="' + esc(new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' : ' + Math.round(s / 60) + ' min') + '" style="height:' + Math.max(2, s / dmax * 100) + '%"></i>').join('') + '</div><p class="src">Minutes regardées par jour.</p></div>' +
     '<div><h2 class="sh">Genres</h2>' + (genres.length ? genres.slice(0, 8).map(([g, s]) => '<div class="hbar"><span>' + esc(g) + '</span><i style="width:' + (s / gmax * 100) + '%"></i><b>' + dhm(s) + '</b></div>').join('') : '<p class="empty">Regarde quelques films pour voir tes genres.</p>') + '</div></div>' +
     (plays.length ? '<h2 class="sh">Les plus revus</h2>' + plays.map(x => '<p class="cred"><b>' + esc(x.f.ep ? T(x.f) + ' ' + epCode(x.f) : T(x.f)) + '</b> · ' + x.n + ' fois</p>').join('') : '') + '</section>';
+}
+function renderSaga() {
+  const sg = sagas.find(x => x.key === viewArg);
+  const back = '<button class="btn sec sm" data-goto="' + (['home', 'films', 'list'].includes(sagaBack) ? sagaBack : 'films') + '">' + ICON.left + 'Retour</button>';
+  if (!sg) { $('#rows').innerHTML = '<section class="page">' + back + '<p class="empty">Cette saga n’existe plus.</p></section>'; return; }
+  const fs = sg.films, seen = fs.filter(f => D.watched[f.path]).length;
+  const tot = sgRun(fs);
+  const next = fs.find(f => progress[f.id]) || fs.find(f => !D.watched[f.path]) || fs[0];
+  const label = progress[next.id] ? 'Reprendre' : seen === fs.length ? 'Revoir la saga' : seen ? 'Continuer' : 'Lancer la saga';
+  $('#rows').innerHTML = '<section class="page sagapage">' + back + '<h1 class="ph">' + esc(sg.name) + '<span class="n">' + fs.length + ' films</span></h1>' +
+    '<p class="psub">' + [tot ? fmtRun(tot) + ' au total' : '', seen + ' sur ' + fs.length + ' vus'].filter(Boolean).join(' · ') + '</p>' +
+    '<div class="acts" style="margin:16px 0 22px"><button class="btn pri" data-play="' + esc(next.id) + '">' + ICON.play + label + ' : ' + esc(T(next)) + '</button></div>' +
+    '<div class="grid sagagrid">' + fs.map(card).join('') + '</div></section>';
 }
 function renderPerson() {
   const n = noAcc(viewArg);
@@ -625,7 +693,7 @@ function openDetail(f) {
     bkSheet(f) +
     privBlock(k) +
     reviewBlock(k, 'ce film') +
-    (saga.length >= 2 ? '<div class="saga"><h4>' + esc(m.collection.name) + '</h4><div class="track">' + saga.map(card).join('') + '</div></div>' : '') +
+    (saga.length >= 2 ? '<div class="saga"><div class="sgh"><h4>' + esc(sagaIdx.get((f.rep || f).id).name) + '</h4><button class="btn sec sm" data-saga="' + esc(sagaIdx.get((f.rep || f).id).key) + '">Voir la saga</button></div><div class="track">' + saga.map(card).join('') + '</div></div>' : '') +
     '<div class="acts tools">' + (desk ? '<button class="btn sec" data-act="external">Mon lecteur</button><button class="btn sec" data-act="reveal">Afficher dans le dossier</button><button class="btn sec" data-act="poster">Changer l’image</button><button class="btn sec" data-act="fix">Corriger le film</button>' : '<a class="btn sec" href="' + esc(URLS.file(f.path, 0, 1)) + '" download>' + ICON.dl + 'Télécharger sur cet appareil</a>') + '</div>' +
     '<p class="path desk-only">' + esc(f.path) + '</p></div>';
   openSheet();
@@ -1867,7 +1935,7 @@ if (desk) {
 $('#settings').addEventListener('click', async e => {
   const o = e.target.closest('[data-opt]'), l = e.target.closest('[data-local]'), rm = e.target.closest('[data-rmdir]'), od = e.target.closest('[data-opendir]');
   if (o) { const on = o.getAttribute('aria-checked') !== 'true'; await desk.setOption(o.dataset.opt, on); o.setAttribute('aria-checked', String(on)); }
-  if (l) { const on = l.getAttribute('aria-checked') !== 'true'; store.set(l.dataset.local, on); l.setAttribute('aria-checked', String(on)); if (l.dataset.local === 'tv') tvMode(); if (l.dataset.local === 'trailer' && !on) stopTrailer(); if (l.dataset.local === 'spoil') applySpoil(); if (l.dataset.local === 'light') applyLight(); if (l.dataset.local === 'tilt') applyTilt(); if (l.dataset.local === 'saver') saverArm(); if (l.dataset.local === 'fx') fxStart(); }
+  if (l) { const on = l.getAttribute('aria-checked') !== 'true'; store.set(l.dataset.local, on); l.setAttribute('aria-checked', String(on)); if (l.dataset.local === 'tv') tvMode(); if (l.dataset.local === 'trailer' && !on) stopTrailer(); if (l.dataset.local === 'spoil') applySpoil(); if (l.dataset.local === 'light') applyLight(); if (l.dataset.local === 'tilt') applyTilt(); if (l.dataset.local === 'saver') saverArm(); if (l.dataset.local === 'fx') fxStart(); if (l.dataset.local === 'sagas') render(); }
   const cz = e.target.closest('[data-cs]'); if (cz) { store.set('cs', Number(cz.dataset.cs)); applyCardSize(); $$('#cardSize [data-cs]').forEach(b => b.setAttribute('aria-pressed', String(b === cz))); }
   if (rm) { dirs = await desk.removeDir(rm.dataset.rmdir); sig = null; await scan(); openSettings(); }
   if (od) desk.openFolder(od.dataset.opendir);
@@ -2066,7 +2134,7 @@ $('#duo').addEventListener('click', e => {
 // =====================================================================
 // Look and feel: light theme, poster size, tilt, screensaver, seasonal decor, launch animation
 // =====================================================================
-const LOCAL_ON = ['trailer', 'dyn', 'tilt', 'saver', 'fx', 'intro'];
+const LOCAL_ON = ['trailer', 'dyn', 'tilt', 'saver', 'fx', 'intro', 'sagas'];
 function applyLight() { const on = !!store.get('light', false); document.documentElement.classList.toggle('light', on); try { if (desk && desk.setLight) desk.setLight(on); } catch (e) {} const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = on ? '#fbf4f7' : '#0e0a0d'; }
 function applyCardSize() { document.documentElement.style.setProperty('--cs', String(store.get('cs', 1))); }
 function applyTilt() { document.body.classList.toggle('tilt', store.get('tilt', true) && !matchMedia('(prefers-reduced-motion: reduce)').matches); }
@@ -2335,8 +2403,7 @@ function badgeDefs() {
   const wf = movies.filter(f => D.watched[f.path]), epsSeen = shows.flatMap(s => s.eps).filter(e => D.watched[e.path]).length;
   const hours = (D.stats.time || 0) / 3600;
   const showsDone = shows.filter(s => s.eps.length >= 3 && s.eps.every(e => D.watched[e.path])).length;
-  const col = new Map(); for (const f of movies) { const m = meta(f); if (m && m.collection) { const c = col.get(m.collection.id) || []; c.push(f); col.set(m.collection.id, c); } }
-  const sagasDone = [...col.values()].filter(l => l.length >= 2 && l.every(f => D.watched[f.path])).length;
+  const sagasDone = sagas.filter(sg => sg.films.every(f => D.watched[f.path])).length;
   const gset = new Set(); for (const f of wf) for (const g of ((meta(f) || {}).genres || [])) gset.add(g);
   const night = Object.values(D.watched).filter(ts => typeof ts === 'number' && new Date(ts).getHours() < 5).length;
   const ds = Object.entries(D.stats.days || {}).filter(([, v]) => v >= 600).map(([d]) => d).sort(); let best = 0, run = 0, prev = 0;
@@ -2633,6 +2700,8 @@ document.addEventListener('click', async e => {
   if (tab) { $('#q').value = ''; query = ''; setView(tab.dataset.view); return; }
   const go = e.target.closest('[data-goto]');
   if (go) { setView(go.dataset.goto); return; }
+  const sgc = e.target.closest('[data-saga]');
+  if (sgc) { if (view !== 'saga') sagaBack = view; closeAll(); setView('saga', sgc.dataset.saga); return; }
   const pe = e.target.closest('[data-person]');
   if (pe) { closeAll(); setView('person', pe.dataset.person); return; }
   const ml = e.target.closest('[data-mylist]');

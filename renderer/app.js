@@ -99,7 +99,7 @@ let films = [], metas = {}, showMetas = {}, dirs = [], sig = null, query = '', c
 let view = 'home', person = '', viewArg = '';
 let profiles = [], me = null, token = '';
 const D = {}; // current profile data
-const DEF = { progress: {}, seen: {}, watched: {}, prefs: {}, list: {}, cols: [], ratings: {}, reviews: {}, reviewAt: {}, stats: { time: 0, genres: {}, plays: {}, days: {} }, filmPrefs: {}, queue: [], bookmarks: {}, tags: {}, pnotes: {}, sessions: [], badges: {} };
+const DEF = { progress: {}, seen: {}, watched: {}, prefs: {}, list: {}, cols: [], ratings: {}, reviews: {}, reviewAt: {}, stats: { time: 0, genres: {}, plays: {}, days: {} }, filmPrefs: {}, queue: [], bookmarks: {}, tags: {}, pnotes: {}, sessions: [], badges: {}, hidden: {}, smart: [], sagaEdit: { out: {}, custom: [] }, dirsOff: {} };
 const tokens = store.get('tokens', {});
 const saveTimers = {};
 function saveP(k) {
@@ -144,7 +144,15 @@ function badges(f) {
   return out;
 }
 const KID_OK = ['U', 'TP', '0', '6', '10'];
+const pnorm = p => String(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+function dirOfPath(p) {
+  const n = pnorm(p); let best = '';
+  for (const d of dirs) { const x = pnorm(d); if ((n === x || n.startsWith(x + '/')) && x.length > best.length) best = x; }
+  return best;
+}
 function visible(f) {
+  if (me && D.hidden && D.hidden[keyOf(f)]) return false;
+  if (me && D.dirsOff) { const off = Object.keys(D.dirsOff).filter(x => D.dirsOff[x]); if (off.length) { const d = dirOfPath(f.path); if (d && off.some(x => pnorm(x) === d)) return false; } }
   if (!me || !me.kid) return true;
   const m = f.ep ? showMeta(f.ep.key) : meta(f);
   if (!m) return false;
@@ -165,7 +173,7 @@ function buildIndex() {
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(f);
   }
-  movies = [...groups.values()].map(list => { const rep = bestOf(list); rep.versions = list.length > 1 ? list : null; for (const x of list) x.rep = rep; return rep; });
+  movies = [...groups.entries()].map(([gk, list]) => { const rep = bestOf(list); rep.versions = list.length > 1 ? list : null; for (const x of list) { x.rep = rep; x.gk = gk; } return rep; });
   const sm = new Map();
   for (const f of films) {
     if (!f.ep || !visible(f)) continue;
@@ -192,14 +200,17 @@ function sgPrefixName(list) {
 }
 function buildSagas() {
   sagas = []; sagaIdx = new Map();
+  const se = D.sagaEdit || {}, out = se.out || {}, custom = se.custom || [];
+  const taken = new Set(); for (const c of custom) for (const g of c.ids) taken.add(g);
+  const pool = movies.filter(f => !out[f.gk] && !taken.has(f.gk));
   const used = new Set(), byCol = new Map();
-  for (const f of movies) { const m = meta(f); if (m && m.collection) { const l = byCol.get(m.collection.id) || []; l.push(f); byCol.set(m.collection.id, l); } }
+  for (const f of pool) { const m = meta(f); if (m && m.collection) { const l = byCol.get(m.collection.id) || []; l.push(f); byCol.set(m.collection.id, l); } }
   const add = (key, name, list) => { const sg = { key, name, films: list.slice().sort(sgOrder), added: Math.max(...list.map(f => f.added)) }; sagas.push(sg); for (const f of list) { sagaIdx.set(f.id, sg); used.add(f.id); } };
   const tm = [];
   for (const [id, l] of byCol) if (l.length >= 2) { const name = sgClean(meta(l[0]).collection.name); tm.push({ key: 'c' + id, name, list: l, tk: sgToks(name) }); }
   // un film sans fiche rejoint la saga TMDB dont son titre commence par le nom
   const inTm = new Set(tm.flatMap(g => g.list.map(f => f.id))), rest = [];
-  for (const f of movies) {
+  for (const f of pool) {
     if (inTm.has(f.id)) continue;
     const t = sgToks(T(f)), g = tm.find(x => x.tk.length && x.tk.every((w, i) => t[i] === w) && (x.tk.length >= 2 || x.tk[0].length >= 5));
     if (g) g.list.push(f); else rest.push(f);
@@ -217,6 +228,8 @@ function buildSagas() {
   const cl = new Map();
   for (const f of rest) { const r = find(f.id); if (!cl.has(r)) cl.set(r, []); cl.get(r).push(f); }
   for (const l of cl.values()) if (l.length >= 2) { const name = sgPrefixName(l); add('t' + (sgNorm(name) || l[0].id), name, l); }
+  const byGk = new Map(movies.map(f => [f.gk, f]));
+  for (const c of custom) { const l = c.ids.map(g => byGk.get(g)).filter(Boolean); if (l.length) add('u' + c.id, c.name, l); }
   sagas.sort((a, b) => b.added - a.added);
 }
 function collapseSagas(list) {
@@ -481,6 +494,7 @@ function renderHome() {
     row('newep', 'Nouveaux épisodes', newEps.slice(0, 16)) +
     row('shows', 'Séries', shows.slice().sort((a, b) => b.added - a.added)) +
     row('sagas', 'Sagas', sagas) +
+    (D.smart || []).map(x => row('sm' + x.id, x.name, collapseSagas(movies.filter(f => filmMatch(f, x.f)).sort(SORTS[x.f.sort] || SORTS.added)).slice(0, 16), '<button class="btn sec sm" data-smapply="' + esc(x.id) + '">Tout voir</button>')).join('') +
     D.cols.map(c => row('c' + c.id, c.name, colItems(c))).join('') +
     genres.map(g => row('g' + g, g, collapseSagas(movies.filter(f => ((meta(f) || {}).genres || []).includes(g))))).join('') +
     row('seen', 'Regardés récemment', recentSeen.slice(0, 16)) +
@@ -527,33 +541,60 @@ window.addEventListener('scroll', () => { const f = $('#hero .trailer'); if (f &
 
 // --- Films page with filters (15, 16)
 const FIL = { genre: '', decade: '', len: '', status: '', note: '', sort: 'added' };
+const FMODE = () => store.get('filmsMode', 'grid');
+const SORTS = { added: (a, b) => b.added - a.added, az: (a, b) => T(a).localeCompare(T(b), 'fr'), year: (a, b) => (Number(Y(b)) || 0) - (Number(Y(a)) || 0), note: (a, b) => ((meta(b) || {}).vote || 0) - ((meta(a) || {}).vote || 0), len: (a, b) => ((meta(a) || {}).runtime || 0) - ((meta(b) || {}).runtime || 0) };
+function filmMatch(f, F) {
+  const m = meta(f) || {}, y = Number(Y(f)) || 0, r = m.runtime || 0;
+  if (F.genre && !(m.genres || []).includes(F.genre)) return false;
+  if (F.decade && Math.floor(y / 10) * 10 !== Number(F.decade)) return false;
+  if (F.len === 's' && !(r && r < 90)) return false;
+  if (F.len === 'm' && !(r >= 90 && r <= 120)) return false;
+  if (F.len === 'l' && !(r > 120)) return false;
+  if (F.status === 'unseen' && D.watched[f.path]) return false;
+  if (F.status === 'seen' && !D.watched[f.path]) return false;
+  if (F.status === 'progress' && !progress[f.id]) return false;
+  if (F.note && !((m.vote || 0) >= Number(F.note))) return false;
+  return true;
+}
+const filActive = F => !!(F.genre || F.decade || F.len || F.status || F.note);
+const azLetter = t => { const c = noAcc(t).replace(/^[^a-z0-9]+/, '')[0] || '#'; return /[a-z]/.test(c) ? c.toUpperCase() : '#'; };
+const filRun = f => { const m = meta(f); return (m && m.runtime) || (f.probe && f.probe.duration ? Math.round(f.probe.duration / 60) : 0); };
+const TCOLS = [['title', 'Titre'], ['year', 'Année'], ['len', 'Durée'], ['note', 'Note'], ['size', 'Taille'], ['status', 'Statut']];
+const TVAL = {
+  title: f => noAcc(T(f)), year: f => Number(Y(f)) || 0, len: f => filRun(f), note: f => (meta(f) || {}).vote || 0, size: f => f.size || 0,
+  status: f => D.watched[f.path] ? 2 : progress[f.id] ? 1 : 0
+};
+function filmsTable(list) {
+  const col = FIL.tcol || 'title', dir = FIL.tdir === 'desc' ? -1 : 1, v = TVAL[col];
+  const rows = list.slice().sort((a, b) => { const x = v(a), y = v(b); return (typeof x === 'string' ? x.localeCompare(y, 'fr', { numeric: true }) : x - y) * dir || noAcc(T(a)).localeCompare(noAcc(T(b)), 'fr'); });
+  return '<div class="tblwrap"><table class="ftable"><thead><tr>' + TCOLS.map(([c, n]) => '<th scope="col" data-tsort="' + c + '" aria-sort="' + (col === c ? (dir > 0 ? 'ascending' : 'descending') : 'none') + '" tabindex="0">' + n + (col === c ? '<i>' + (dir > 0 ? '▲' : '▼') + '</i>' : '') + '</th>').join('') + '</tr></thead><tbody>' +
+    rows.map(f => {
+      const m = meta(f) || {}, p = progress[f.id], r = filRun(f);
+      return '<tr data-id="' + esc(f.id) + '" data-az="' + azLetter(T(f)) + '" tabindex="0"><td class="tt">' + esc(T(f)) + '</td><td>' + esc(Y(f) || '') + '</td><td>' + (r ? fmtRun(r) : '') + '</td><td>' + (m.vote ? m.vote.toFixed(1).replace('.', ',') : '') + '</td><td>' + esc(fmtSize(f.size)) + '</td><td>' + (D.watched[f.path] ? 'Vu' : p && p.d ? 'En cours · ' + Math.round(p.t / p.d * 100) + ' %' : '') + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+}
 function renderFilms() {
   const gen = [...new Set(movies.flatMap(f => (meta(f) || {}).genres || []))].sort((a, b) => a.localeCompare(b, 'fr'));
   const decs = [...new Set(movies.map(f => Math.floor((Number(Y(f)) || 0) / 10) * 10).filter(Boolean))].sort((a, b) => b - a);
-  let list = movies.filter(f => {
-    const m = meta(f) || {}, y = Number(Y(f)) || 0, r = m.runtime || 0;
-    if (FIL.genre && !(m.genres || []).includes(FIL.genre)) return false;
-    if (FIL.decade && Math.floor(y / 10) * 10 !== Number(FIL.decade)) return false;
-    if (FIL.len === 's' && !(r && r < 90)) return false;
-    if (FIL.len === 'm' && !(r >= 90 && r <= 120)) return false;
-    if (FIL.len === 'l' && !(r > 120)) return false;
-    if (FIL.status === 'unseen' && D.watched[f.path]) return false;
-    if (FIL.status === 'seen' && !D.watched[f.path]) return false;
-    if (FIL.status === 'progress' && !progress[f.id]) return false;
-    if (FIL.note && !((m.vote || 0) >= Number(FIL.note))) return false;
-    return true;
-  });
-  const S = { added: (a, b) => b.added - a.added, az: (a, b) => T(a).localeCompare(T(b), 'fr'), year: (a, b) => (Number(Y(b)) || 0) - (Number(Y(a)) || 0), note: (a, b) => ((meta(b) || {}).vote || 0) - ((meta(a) || {}).vote || 0), len: (a, b) => ((meta(a) || {}).runtime || 0) - ((meta(b) || {}).runtime || 0) };
-  list.sort(S[FIL.sort] || S.added);
+  const list = movies.filter(f => filmMatch(f, FIL));
+  const table = FMODE() === 'table';
+  list.sort(SORTS[FIL.sort] || SORTS.added);
+  const items = table ? list : collapseSagas(list);
   const sel = (id, label, opts) => '<label class="fsel"><span>' + label + '</span><select data-fil="' + id + '">' + opts.map(([v, t]) => '<option value="' + esc(v) + '"' + (String(FIL[id]) === String(v) ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select></label>';
+  const smart = (D.smart || []).map(x => '<span class="tagchip"><button data-smapply="' + esc(x.id) + '">' + esc(x.name) + '</button><button class="tx" data-smdel="' + esc(x.id) + '" aria-label="Supprimer la liste ' + esc(x.name) + '">×</button></span>').join('');
+  const present = new Set(items.map(x => azLetter(x.films ? x.name : T(x))));
+  const az = '<nav class="azbar" aria-label="Aller à la lettre">' + [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(c => '<button data-azgo="' + c + '"' + (present.has(c) ? '' : ' disabled') + '>' + c + '</button>').join('') + '</nav>';
   $('#rows').innerHTML = '<section class="page"><h1 class="ph">Films<span class="n">' + list.length + '</span></h1><div class="filters">' +
     sel('genre', 'Genre', [['', 'Tous'], ...gen.map(g => [g, g])]) +
     sel('decade', 'Époque', [['', 'Toutes'], ...decs.map(d => [d, 'Années ' + String(d).slice(2) + (d >= 2000 ? ' (' + d + ')' : '')])]) +
     sel('len', 'Durée', [['', 'Toutes'], ['s', 'Moins d’1 h 30'], ['m', '1 h 30 à 2 h'], ['l', 'Plus de 2 h']]) +
     sel('status', 'Statut', [['', 'Tous'], ['unseen', 'Pas vus'], ['progress', 'En cours'], ['seen', 'Vus']]) +
     sel('note', 'Note', [['', 'Toutes'], ['6', '6+'], ['7', '7+'], ['8', '8+']]) +
-    sel('sort', 'Trier par', [['added', 'Ajout récent'], ['az', 'A à Z'], ['year', 'Année'], ['note', 'Note'], ['len', 'Durée']]) +
-    '</div>' + (list.length ? grid(collapseSagas(list)) : '<p class="empty">Aucun film avec ces filtres.</p>') + '</section>';
+    (table ? '' : sel('sort', 'Trier par', [['added', 'Ajout récent'], ['az', 'A à Z'], ['year', 'Année'], ['note', 'Note'], ['len', 'Durée']])) +
+    '<div class="seg viewseg" role="group" aria-label="Affichage"><button data-fmode="grid" aria-pressed="' + !table + '">Grille</button><button data-fmode="table" aria-pressed="' + table + '">Tableau</button></div>' +
+    '</div><div class="smartbar">' + smart + (filActive(FIL) && (D.smart || []).length < 12 ? '<span class="smsave"><input class="field" id="smName" maxlength="30" placeholder="Nom de la liste"><button class="btn sec sm" data-smsave>Enregistrer ce filtre</button></span>' : (smart ? '' : '<span class="smhint">Choisis des filtres, puis enregistre-les en liste intelligente : elle apparaît sur l’accueil.</span>')) + '</div>' +
+    az + (items.length ? (table ? filmsTable(list) : grid(items)) : '<p class="empty">Aucun film avec ces filtres.</p>') + '</section>';
+  if (!table) { const g = $('#rows .grid'); if (g) [...g.children].forEach((el, i) => { const x = items[i]; if (x) el.dataset.az = azLetter(x.films ? x.name : T(x)); }); }
 }
 document.addEventListener('change', e => { const s = e.target.closest('[data-fil]'); if (s) { FIL[s.dataset.fil] = s.value; render(); } });
 
@@ -612,7 +653,8 @@ function renderSaga() {
   const label = progress[next.id] ? 'Reprendre' : seen === fs.length ? 'Revoir la saga' : seen ? 'Continuer' : 'Lancer la saga';
   $('#rows').innerHTML = '<section class="page sagapage">' + back + '<h1 class="ph">' + esc(sg.name) + '<span class="n">' + fs.length + ' films</span></h1>' +
     '<p class="psub">' + [tot ? fmtRun(tot) + ' au total' : '', seen + ' sur ' + fs.length + ' vus'].filter(Boolean).join(' · ') + '</p>' +
-    '<div class="acts" style="margin:16px 0 22px"><button class="btn pri" data-play="' + esc(next.id) + '">' + ICON.play + label + ' : ' + esc(T(next)) + '</button></div>' +
+    '<div class="acts" style="margin:16px 0 22px"><button class="btn pri" data-play="' + esc(next.id) + '">' + ICON.play + label + ' : ' + esc(T(next)) + '</button><button class="btn sec" data-sgren="' + esc(sg.key) + '">Renommer</button><button class="btn sec" data-sgdis="' + esc(sg.key) + '">Dissoudre la saga</button></div>' +
+    '<div class="sgrename" id="sgRen" hidden><input class="field" id="sgRenIn" maxlength="60" value="' + esc(sg.name) + '" aria-label="Nom de la saga"><button class="btn pri sm" data-sgrenok="' + esc(sg.key) + '">Enregistrer</button></div>' +
     '<div class="grid sagagrid">' + fs.map(card).join('') + '</div></section>';
 }
 function renderPerson() {
@@ -694,7 +736,8 @@ function openDetail(f) {
     privBlock(k) +
     reviewBlock(k, 'ce film') +
     (saga.length >= 2 ? '<div class="saga"><div class="sgh"><h4>' + esc(sagaIdx.get((f.rep || f).id).name) + '</h4><button class="btn sec sm" data-saga="' + esc(sagaIdx.get((f.rep || f).id).key) + '">Voir la saga</button></div><div class="track">' + saga.map(card).join('') + '</div></div>' : '') +
-    '<div class="acts tools">' + (desk ? '<button class="btn sec" data-act="external">Mon lecteur</button><button class="btn sec" data-act="reveal">Afficher dans le dossier</button><button class="btn sec" data-act="poster">Changer l’image</button><button class="btn sec" data-act="fix">Corriger le film</button>' : '<a class="btn sec" href="' + esc(URLS.file(f.path, 0, 1)) + '" download>' + ICON.dl + 'Télécharger sur cet appareil</a>') + '</div>' +
+    sagaCtl(f) +
+    '<div class="acts tools">' + (desk ? '<button class="btn sec" data-act="external">Mon lecteur</button><button class="btn sec" data-act="reveal">Afficher dans le dossier</button><button class="btn sec" data-act="poster">Changer l’image</button><button class="btn sec" data-act="fix">Corriger le film</button>' : '<a class="btn sec" href="' + esc(URLS.file(f.path, 0, 1)) + '" download>' + ICON.dl + 'Télécharger sur cet appareil</a>') + '<button class="btn sec" data-hide="' + esc(k) + '">Masquer ce titre</button></div>' +
     '<p class="path desk-only">' + esc(f.path) + '</p></div>';
   openSheet();
 }
@@ -714,7 +757,7 @@ function openShow(key, season) {
     (m && m.genres.length ? '<div class="tags">' + m.genres.map(g => '<span>' + esc(g) + '</span>').join('') + '</div>' : '') +
     '<div class="acts" style="margin-top:18px"><button class="btn pri" data-play="' + esc(next.id) + '">' + ICON.play + (progress[next.id] ? 'Reprendre ' : 'Lecture ') + epCode(next) + '</button>' +
     '<button class="btn sec round" data-mylist="' + esc(k) + '" title="Ma liste" aria-label="Ma liste">' + (D.list[k] ? ICON.check : ICON.plus) + '</button>' + queueBtn(k) + sessBtn(k) + colPicker(k) +
-    (desk ? '<button class="btn sec" data-fixshow="' + esc(key) + '">Corriger la série</button>' : '') + '</div>' +
+    (desk ? '<button class="btn sec" data-fixshow="' + esc(key) + '">Corriger la série</button>' : '') + '<button class="btn sec" data-hide="' + esc(k) + '">Masquer cette série</button></div>' +
     (m && m.overview ? '<p class="over">' + esc(m.overview) + '</p>' : '') +
     (m && m.cast.length ? '<p class="cred">Avec : <b>' + people(m.cast) + '</b></p>' : '') +
     privBlock(k) +
@@ -2009,13 +2052,14 @@ async function openSettings() {
   $('#settings').classList.add('on');
   $$('[data-local]').forEach(b => b.setAttribute('aria-checked', String(!!store.get(b.dataset.local, LOCAL_ON.includes(b.dataset.local)))));
   $$('#cardSize [data-cs]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.cs) === store.get('cs', 1))));
+  paintHidden();
   if (!desk) {
     if (!$('#remoteBtn')) { const b = document.createElement('button'); b.className = 'btn sec'; b.id = 'remoteBtn'; b.textContent = 'Télécommande du PC'; b.onclick = openRemote; $('#switchProfile').parentNode.prepend(b); }
     return;
   }
   const s = await desk.settings();
   dirs = await desk.dirs();
-  $('#dirList').innerHTML = dirs.map(d => '<div class="dirrow"><span>' + esc(d) + '</span><button class="btn sec sm" data-opendir="' + esc(d) + '">Ouvrir</button>' + (dirs.length > 1 ? '<button class="btn sec sm" data-rmdir="' + esc(d) + '">Retirer</button>' : '') + '</div>').join('');
+  $('#dirList').innerHTML = dirs.map(d => '<div class="dirrow"><span>' + esc(d) + '</span><button class="btn sec sm" data-diroff="' + esc(d) + '" aria-pressed="' + !(D.dirsOff && D.dirsOff[d]) + '" title="Visible ou masqué pour le profil actuel">' + (D.dirsOff && D.dirsOff[d] ? 'Masqué pour moi' : 'Visible pour moi') + '</button><button class="btn sec sm" data-opendir="' + esc(d) + '">Ouvrir</button>' + (dirs.length > 1 ? '<button class="btn sec sm" data-rmdir="' + esc(d) + '">Retirer</button>' : '') + '</div>').join('');
   $('#keyIn').placeholder = s.tmdbKey === 'perso' ? 'Ta clé perso est utilisée' : 'Clé intégrée utilisée';
   $('#osIn').placeholder = s.osKey ? 'Clé enregistrée' : 'Aucune clé';
   $$('[data-opt]').forEach(b => b.setAttribute('aria-checked', String(!!s[b.dataset.opt])));
@@ -3115,5 +3159,103 @@ async function boot() {
   setInterval(scan, desk ? 30000 : 20000);
   if (desk) window.addEventListener('focus', scan);
 }
+// --- sagas personnalisées (11)
+const sagaEd = () => { D.sagaEdit = D.sagaEdit || { out: {}, custom: [] }; D.sagaEdit.out = D.sagaEdit.out || {}; D.sagaEdit.custom = D.sagaEdit.custom || []; return D.sagaEdit; };
+function sagaCtl(f) {
+  const rep = f.rep || f, sg = sagaIdx.get(rep.id);
+  const opts = sagas.filter(x => !sg || x.key !== sg.key).map(x => '<option value="' + esc(x.key) + '">' + esc(x.name) + '</option>').join('');
+  return '<div class="sgctl"><div class="acts">' + (sg ? '<button class="btn sec sm" data-sgout="' + esc(rep.gk) + '">Retirer de la saga « ' + esc(sg.name) + ' »</button>' : '') +
+    '<button class="btn sec sm" data-sgform="1">' + (sg ? 'Mettre dans une autre saga' : 'Mettre dans une saga') + '</button></div>' +
+    '<div class="sgform" id="sgForm" hidden><select class="field" id="sgPick" aria-label="Saga"><option value="">Nouvelle saga…</option>' + opts + '</select><input class="field" id="sgName" maxlength="60" placeholder="Nom de la nouvelle saga" aria-label="Nom de la nouvelle saga"><button class="btn pri sm" data-sgok="' + esc(rep.gk) + '">Valider</button></div></div>';
+}
+function sgDetach(se, gk) { delete se.out[gk]; for (const c of se.custom) c.ids = c.ids.filter(g => g !== gk); se.custom = se.custom.filter(c => c.ids.length); }
+function sgFreeze(se, sg, name) {
+  // fige une saga automatique en saga personnalisée pour pouvoir la modifier
+  const ids = sg.films.map(f => f.gk); for (const g of ids) sgDetach(se, g);
+  const c = { id: Date.now().toString(36) + Math.floor(Math.random() * 99), name, ids }; se.custom.push(c); return c;
+}
+function sgRefresh(msg) { saveP('sagaEdit'); render(); if (current && $('#detail').classList.contains('on')) openDetail(current); if (msg) toast(msg); }
+document.addEventListener('click', e => {
+  const out = e.target.closest('[data-sgout]'), fm = e.target.closest('[data-sgform]'), ok = e.target.closest('[data-sgok]'), ren = e.target.closest('[data-sgren]'), rok = e.target.closest('[data-sgrenok]'), dis = e.target.closest('[data-sgdis]');
+  if (!out && !fm && !ok && !ren && !rok && !dis) return;
+  const se = sagaEd();
+  if (fm) { const b = $('#sgForm'); b.hidden = !b.hidden; if (!b.hidden) $('#sgName').focus(); return; }
+  if (out) { const gk = out.dataset.sgout; sgDetach(se, gk); se.out[gk] = 1; sgRefresh('Film retiré de la saga'); return; }
+  if (ok) {
+    const gk = ok.dataset.sgok, key = $('#sgPick').value, name = $('#sgName').value.trim();
+    if (!key) {
+      if (!name) { toast('Donne un nom à la saga'); $('#sgName').focus(); return; }
+      sgDetach(se, gk); se.custom.push({ id: Date.now().toString(36) + Math.floor(Math.random() * 99), name: name.slice(0, 60), ids: [gk] }); sgRefresh('Saga « ' + name + ' » créée : ajoute-y d’autres films depuis leur fiche');
+      return;
+    }
+    const target = sagas.find(x => x.key === key); if (!target) return;
+    sgDetach(se, gk);
+    const cust = key[0] === 'u' ? se.custom.find(c => 'u' + c.id === key) : null;
+    if (cust) cust.ids.push(gk); else { const c = sgFreeze(se, target, target.name); c.ids.push(gk); }
+    sgRefresh('Ajouté à la saga « ' + target.name + ' »'); return;
+  }
+  if (ren) { const b = $('#sgRen'); b.hidden = !b.hidden; if (!b.hidden) { const i = $('#sgRenIn'); i.focus(); i.select(); } return; }
+  if (rok) {
+    const sg = sagas.find(x => x.key === rok.dataset.sgrenok), name = $('#sgRenIn').value.trim().slice(0, 60); if (!sg || !name) return;
+    const cust = sg.key[0] === 'u' ? se.custom.find(c => 'u' + c.id === sg.key) : null;
+    let key = sg.key; if (cust) cust.name = name; else key = 'u' + sgFreeze(se, sg, name).id;
+    saveP('sagaEdit'); setView('saga', key); toast('Saga renommée'); return;
+  }
+  if (dis) {
+    const sg = sagas.find(x => x.key === dis.dataset.sgdis); if (!sg) return;
+    for (const f of sg.films) { sgDetach(se, f.gk); se.out[f.gk] = 1; }
+    saveP('sagaEdit'); setView(sagaBack === 'home' || sagaBack === 'list' ? sagaBack : 'films'); toast('Saga dissoute'); return;
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  if (e.target.id === 'sgName') { e.preventDefault(); const b = $('[data-sgok]'); if (b) b.click(); }
+  else if (e.target.id === 'sgRenIn') { e.preventDefault(); const b = $('[data-sgrenok]'); if (b) b.click(); }
+  else if (e.target.id === 'smName') { e.preventDefault(); const b = $('[data-smsave]'); if (b) b.click(); }
+  else if (e.target.matches && e.target.matches('.ftable tr[data-id], .ftable th[data-tsort]')) { e.preventDefault(); e.target.click(); }
+});
+// --- masquer un titre (15)
+function hideTitle(k) {
+  const keys = new Set([k]), label = (() => {
+    if (k[0] === 's') { const key = k.slice(2), m = showMeta(key), s = showOf(key); return (m && m.title) || (s && s.name) || key; }
+    const f = films.find(x => 'f:' + x.path === k); if (!f) return k;
+    const rep = f.rep || f; for (const v of rep.versions || []) keys.add('f:' + v.path);
+    return T(f) + (Y(f) ? ' (' + Y(f) + ')' : '');
+  })();
+  D.hidden = D.hidden || {}; for (const x of keys) D.hidden[x] = { t: label, at: Date.now() };
+  saveP('hidden'); closeAll(); render(); toast('Titre masqué. Retrouve-le dans Réglages > Titres masqués');
+}
+function paintHidden() {
+  const el = $('#hiddenList'); if (!el) return;
+  const g = new Map(); for (const [k, v] of Object.entries(D.hidden || {})) { const t = (v && v.t) || k; if (!g.has(t)) g.set(t, []); g.get(t).push(k); }
+  el.innerHTML = g.size ? [...g.entries()].sort((a, b) => a[0].localeCompare(b[0], 'fr')).map(([t, ks]) => '<div class="dirrow"><span>' + esc(t) + '</span><button class="btn sec sm" data-unhide="' + esc(ks.join('|')) + '">Afficher</button></div>').join('') : '<p class="hint">Aucun titre masqué.</p>';
+}
+// --- listes intelligentes, tableau, barre A-Z (12, 13, 14)
+document.addEventListener('click', e => {
+  const sv = e.target.closest('[data-smsave]'), ap = e.target.closest('[data-smapply]'), dl = e.target.closest('[data-smdel]'), fm = e.target.closest('[data-fmode]'), ts = e.target.closest('[data-tsort]'), az = e.target.closest('[data-azgo]'), uh = e.target.closest('[data-unhide]'), hd = e.target.closest('[data-hide]'), dof = e.target.closest('[data-diroff]');
+  if (sv) {
+    const name = ($('#smName').value || '').trim().slice(0, 30); if (!name) { toast('Donne un nom à la liste'); $('#smName').focus(); return; }
+    D.smart = D.smart || []; D.smart.push({ id: Date.now().toString(36), name, f: { genre: FIL.genre, decade: FIL.decade, len: FIL.len, status: FIL.status, note: FIL.note, sort: FIL.sort } }); saveP('smart'); render(); toast('Liste « ' + name + ' » ajoutée à l’accueil');
+  } else if (ap) {
+    const x = (D.smart || []).find(y => y.id === ap.dataset.smapply); if (!x) return;
+    Object.assign(FIL, { genre: '', decade: '', len: '', status: '', note: '', sort: 'added' }, x.f); store.set('filmsMode', 'grid'); closeAll(); setView('films');
+  } else if (dl) {
+    D.smart = (D.smart || []).filter(y => y.id !== dl.dataset.smdel); saveP('smart'); render(); toast('Liste supprimée');
+  } else if (fm) {
+    store.set('filmsMode', fm.dataset.fmode); render();
+  } else if (ts) {
+    const c = ts.dataset.tsort; if ((FIL.tcol || 'title') === c) FIL.tdir = FIL.tdir === 'desc' ? 'asc' : 'desc'; else { FIL.tcol = c; FIL.tdir = c === 'title' ? 'asc' : (c === 'status' ? 'desc' : 'desc'); } render();
+  } else if (az) {
+    if (FMODE() === 'table') { FIL.tcol = 'title'; FIL.tdir = 'asc'; } else if (FIL.sort !== 'az') FIL.sort = 'az';
+    render(); const t = $('#rows [data-az="' + az.dataset.azgo + '"]'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else if (uh) {
+    for (const k of uh.dataset.unhide.split('|')) delete D.hidden[k]; saveP('hidden'); paintHidden(); render(); toast('Titre de nouveau visible');
+  } else if (hd) {
+    hideTitle(hd.dataset.hide);
+  } else if (dof) {
+    const d = dof.dataset.diroff; D.dirsOff = D.dirsOff || {}; if (D.dirsOff[d]) delete D.dirsOff[d]; else D.dirsOff[d] = true; saveP('dirsOff');
+    dof.setAttribute('aria-pressed', String(!D.dirsOff[d])); dof.textContent = D.dirsOff[d] ? 'Masqué pour moi' : 'Visible pour moi'; render();
+  }
+});
 boot();
 })();

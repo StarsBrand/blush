@@ -99,7 +99,7 @@ let films = [], metas = {}, showMetas = {}, dirs = [], sig = null, query = '', c
 let view = 'home', person = '', viewArg = '';
 let profiles = [], me = null, token = '';
 const D = {}; // current profile data
-const DEF = { progress: {}, seen: {}, watched: {}, prefs: {}, list: {}, cols: [], ratings: {}, reviews: {}, reviewAt: {}, stats: { time: 0, genres: {}, plays: {}, days: {} }, filmPrefs: {}, queue: [], bookmarks: {}, tags: {}, pnotes: {}, sessions: [], badges: {}, hidden: {}, smart: [], sagaEdit: { out: {}, custom: [] }, dirsOff: {}, follow: { people: [], seen: {}, noSug: {} } };
+const DEF = { progress: {}, seen: {}, watched: {}, prefs: {}, list: {}, cols: [], ratings: {}, reviews: {}, reviewAt: {}, stats: { time: 0, genres: {}, plays: {}, days: {} }, filmPrefs: {}, queue: [], bookmarks: {}, tags: {}, pnotes: {}, sessions: [], badges: {}, hidden: {}, smart: [], sagaEdit: { out: {}, custom: [] }, dirsOff: {}, follow: { people: [], seen: {}, noSug: {} }, quiz: { best: 0, plays: 0 }, duel: { elo: {}, cnt: {}, n: 0 }, home: { order: [], hide: {} } };
 const tokens = store.get('tokens', {});
 const saveTimers = {};
 function saveP(k) {
@@ -295,7 +295,7 @@ function showCard(s) {
   return '<button class="card" data-show="' + esc(s.key) + '">' + art(fake, '<span class="hover-play">' + ICON.info + '</span>' + (rs ? '<span class="rs">★ ' + String(rs.avg).replace('.', ',') + '</span>' : ''), img) +
     '<p class="nm">' + esc(showTitle(s)) + '</p><p class="sm">' + esc(seasons + (seasons > 1 ? ' saisons' : ' saison') + ' · ' + s.eps.length + ' épisode' + (s.eps.length > 1 ? 's' : '')) + '</p></button>';
 }
-function anyCard(x) { return x.tf ? tfAny(x) : x.dirName ? dirCard(x) : x.films ? sagaCard(x) : x.eps ? showCard(x) : card(x); }
+function anyCard(x) { return x.tf ? tfAny(x) : x.ann ? annCard(x) : x.dirName ? dirCard(x) : x.films ? sagaCard(x) : x.eps ? showCard(x) : card(x); }
 function row(key, title, list, sub) {
   if (!list.length) return '';
   return '<section class="row" data-row="' + esc(key) + '"><div class="rh"><h2>' + esc(title) + '<span class="n">' + list.length + '</span></h2>' + (sub || '') + '<div class="nav"><button data-scroll="-1" aria-label="Précédent">' + ICON.left + '</button><button data-scroll="1" aria-label="Suivant">' + ICON.right + '</button></div></div><div class="track">' + list.map(anyCard).join('') + '</div></section>';
@@ -487,24 +487,33 @@ function renderHome() {
   const folders = [...new Set(movies.map(f => f.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
   checkBadges();
   loadSuggest(); followCheck();
-  $('#rows').innerHTML = sessBlock() + wrapPromo() +
-    row('resume', 'Continuer à regarder', resume) +
-    row('queue', 'File d’attente', queueItems()) +
-    row('mylist', 'Ma liste', listItems()) +
-    row('new', 'Ajoutés récemment', collapseSagas(byAdded).slice(0, 16)) +
-    recommendations().map((r, i) => row('rec' + i, 'Parce que tu as regardé ' + T(r.src), r.list)).join('') +
-    row('newep', 'Nouveaux épisodes', newEps.slice(0, 16)) +
-    row('shows', 'Séries', shows.slice().sort((a, b) => b.added - a.added)) +
-    row('sagas', 'Sagas', sagas) +
-    row('dirs', 'Réalisateurs que tu regardes le plus', directorsRow()) +
-    row('fol', 'Nouveautés de ceux que tu suis', followRow()) +
-    row('sug', 'À ajouter à ta bibliothèque', sugRow()) +
-    (D.smart || []).map(x => row('sm' + x.id, x.name, collapseSagas(movies.filter(f => filmMatch(f, x.f)).sort(SORTS[x.f.sort] || SORTS.added)).slice(0, 16), '<button class="btn sec sm" data-smapply="' + esc(x.id) + '">Tout voir</button>')).join('') +
-    D.cols.map(c => row('c' + c.id, c.name, colItems(c))).join('') +
-    genres.map(g => row('g' + g, g, collapseSagas(movies.filter(f => ((meta(f) || {}).genres || []).includes(g))))).join('') +
-    row('seen', 'Regardés récemment', recentSeen.slice(0, 16)) +
-    folders.map(n => row('f' + n, n, collapseSagas(movies.filter(f => f.folder === n)))).join('') +
-    (!movies.length && !shows.length ? '' : '<section class="row more"><button class="btn sec" data-goto="films">Tous les films (' + movies.length + ')</button>' + (shows.length ? '<button class="btn sec" data-goto="series">Toutes les séries (' + shows.length + ')</button>' : '') + '</section>');
+  const parts = [
+    ['resume', row('resume', 'Continuer à regarder', resume)],
+    ['queue', row('queue', 'File d’attente', queueItems())],
+    ['mylist', row('mylist', 'Ma liste', listItems())],
+    ['ann', row('ann', 'Anniversaires de sortie cette semaine', annRow())],
+    ['new', row('new', 'Ajoutés récemment', collapseSagas(byAdded).slice(0, 16))],
+    ...recommendations().map((r, i) => ['rec' + i, row('rec' + i, 'Parce que tu as regardé ' + T(r.src), r.list)]),
+    ['newep', row('newep', 'Nouveaux épisodes', newEps.slice(0, 16))],
+    ['shows', row('shows', 'Séries', shows.slice().sort((a, b) => b.added - a.added))],
+    ['sagas', row('sagas', 'Sagas', sagas)],
+    ['dirs', row('dirs', 'Réalisateurs que tu regardes le plus', directorsRow())],
+    ['fol', row('fol', 'Nouveautés de ceux que tu suis', followRow())],
+    ['sug', row('sug', 'À ajouter à ta bibliothèque', sugRow())],
+    ...(D.smart || []).map(x => ['sm' + x.id, row('sm' + x.id, x.name, collapseSagas(movies.filter(f => filmMatch(f, x.f)).sort(SORTS[x.f.sort] || SORTS.added)).slice(0, 16), '<button class="btn sec sm" data-smapply="' + esc(x.id) + '">Tout voir</button>')]),
+    ...D.cols.map(c => ['c' + c.id, row('c' + c.id, c.name, colItems(c))]),
+    ...genres.map(g => ['g' + g, row('g' + g, g, collapseSagas(movies.filter(f => ((meta(f) || {}).genres || []).includes(g))))]),
+    ['seen', row('seen', 'Regardés récemment', recentSeen.slice(0, 16))],
+    ...folders.map(n => ['f' + n, row('f' + n, n, collapseSagas(movies.filter(f => f.folder === n)))])
+  ];
+  homeAll = parts.filter(x => x[1]).map(([k, h]) => [k, (/<h2>([\s\S]*?)<span class="n">/.exec(h) || [])[1] || k]);
+  $('#rows').innerHTML = sessBlock() + wrapPromo() + homeSorted(parts).filter(([k, h]) => h && !((D.home || {}).hide || {})[k]).map(x => x[1]).join('') +
+    (!movies.length && !shows.length ? '' : '<section class="row more"><button class="btn sec" data-goto="films">Tous les films (' + movies.length + ')</button>' + (shows.length ? '<button class="btn sec" data-goto="series">Toutes les séries (' + shows.length + ')</button>' : '') + '<button class="btn sec" data-hc="open">Personnaliser l’accueil</button></section>');
+}
+let homeAll = [];
+function homeSorted(list) {
+  const ord = (D.home || {}).order || [], rank = k => { const i = ord.indexOf(k); return i < 0 ? 1e6 : i; };
+  return list.map((x, i) => [x, i]).sort((a, b) => rank(a[0][0]) - rank(b[0][0]) || a[1] - b[1]).map(x => x[0]);
 }
 let trailerT = 0;
 function stopTrailer() { clearTimeout(trailerT); const f = $('#hero .trailer'); if (f) f.remove(); }
@@ -646,7 +655,7 @@ function renderStats() {
     '<h2 class="sh">Badges</h2>' + badgesHtml() +
     '<div class="statgrid"><div><h2 class="sh">30 derniers jours</h2><div class="days">' + days.map(([d, s]) => '<i title="' + esc(new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' : ' + Math.round(s / 60) + ' min') + '" style="height:' + Math.max(2, s / dmax * 100) + '%"></i>').join('') + '</div><p class="src">Minutes regardées par jour.</p></div>' +
     '<div><h2 class="sh">Genres</h2>' + (genres.length ? genres.slice(0, 8).map(([g, s]) => '<div class="hbar"><span>' + esc(g) + '</span><i style="width:' + (s / gmax * 100) + '%"></i><b>' + dhm(s) + '</b></div>').join('') : '<p class="empty">Regarde quelques films pour voir tes genres.</p>') + '</div></div>' +
-    (plays.length ? '<h2 class="sh">Les plus revus</h2>' + plays.map(x => '<p class="cred"><b>' + esc(x.f.ep ? T(x.f) + ' ' + epCode(x.f) : T(x.f)) + '</b> · ' + x.n + ' fois</p>').join('') : '') + '</section>';
+    (plays.length ? '<h2 class="sh">Les plus revus</h2>' + plays.map(x => '<p class="cred"><b>' + esc(x.f.ep ? T(x.f) + ' ' + epCode(x.f) : T(x.f)) + '</b> · ' + x.n + ' fois</p>').join('') : '') + gamesHtml() + '</section>';
 }
 function renderSaga() {
   const sg = sagas.find(x => x.key === viewArg);
@@ -879,6 +888,143 @@ async function openTfilm(id) {
     (d.directors.length ? '<p class="cred">Réalisation : <b>' + pl(d.directors) + '</b></p>' : '') + (d.cast.length ? '<p class="cred">Avec : <b>' + pl(d.cast) + '</b></p>' : '') +
     '<div id="xtra" data-xtra="' + id + '">' + provHtml(d) + '</div></div></div></div>';
 }
+// --- lot F : anniversaires, quiz, duels, accueil personnalisable, mode soirée
+function annRow() {
+  const now = new Date(), y = now.getFullYear(), t0 = new Date(y, now.getMonth(), now.getDate()), out = [];
+  for (const f of movies) {
+    const r = (meta(f) || {}).release || ''; if (!/^\d{4}-\d{2}-\d{2}$/.test(r)) continue;
+    const n = y - Number(r.slice(0, 4)); if (n < 1) continue;
+    let diff = 1e9; for (const yy of [y - 1, y, y + 1]) { const d = Math.round((new Date(yy, Number(r.slice(5, 7)) - 1, Number(r.slice(8, 10))) - t0) / 864e5); if (Math.abs(d) < Math.abs(diff)) diff = d; }
+    if (Math.abs(diff) <= 3) out.push({ ann: 1, f, n, diff, date: r });
+  }
+  return out.sort((a, b) => Math.abs(a.diff) - Math.abs(b.diff) || b.n - a.n).slice(0, 12);
+}
+function annCard(x) {
+  const d = new Date(x.date + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+  const txt = 'Sorti il y a ' + x.n + (x.n > 1 ? ' ans' : ' an') + (x.diff === 0 ? ', aujourd’hui' : ', le ' + d);
+  return card(x.f).replace(/<p class="sm">[\s\S]*?<\/p>/, '<p class="sm">' + esc(txt) + '</p>');
+}
+const shuf = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(x => x[1]);
+const GM = { q: null, d: null };
+function gamesHtml() {
+  if (me && me.kid) return '';
+  const q = D.quiz || {}, top = duelTop(10);
+  return '<h2 class="sh">Jeux</h2><div class="acts"><button class="btn sec" data-game="quiz">Quiz : devine le film</button><button class="btn sec" data-game="duel">Duels : mon top personnel</button></div>' +
+    (q.plays ? '<p class="cred">Quiz : meilleur score ' + String(q.best).replace('.', ',') + ' sur ' + (q.of || 10) + ' en ' + q.plays + ' partie' + (q.plays > 1 ? 's' : '') + '</p>' : '') +
+    (top.length ? '<h2 class="sh">Mon top par duels</h2><ol class="duelist">' + top.map(x => '<li><b>' + esc(T(x.f)) + '</b> <span>' + x.elo + '</span></li>').join('') + '</ol>' : '');
+}
+function duelTop(n) {
+  const el = (D.duel || {}).elo || {}, cnt = (D.duel || {}).cnt || {};
+  return Object.keys(el).filter(k => cnt[k]).map(k => ({ f: keyItem(k), elo: Math.round(el[k]) })).filter(x => x.f).sort((a, b) => b.elo - a.elo).slice(0, n);
+}
+function gameSheet(html) { $('#sheet').innerHTML = '<button class="icon x" data-close aria-label="Fermer">' + ICON.close + '</button><div class="fix game">' + html + '</div>'; if (!$('#detail').classList.contains('on')) openSheet(); }
+function pickLine(vtt) {
+  const blocks = String(vtt).replace(/\r/g, '').split(/\n\n+/).map(b => b.split('\n')).filter(l => l.some(x => x.includes('-->')));
+  const txt = blocks.map(l => l.slice(l.findIndex(x => x.includes('-->')) + 1).join(' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()), ok = [];
+  for (let i = Math.floor(txt.length * .2); i < Math.floor(txt.length * .85); i++) { const w = txt[i].split(' ').length; if (w >= 5 && w <= 16 && !/[♪#]/.test(txt[i])) ok.push(txt[i]); }
+  return ok.length ? ok[Math.floor(Math.random() * ok.length)] : '';
+}
+async function quizStart() {
+  const pool = movies.filter(f => cardImg(f) || (f.extSubs || []).some(x => x.fmt === 'srt' || x.fmt === 'vtt'));
+  if (movies.length < 4 || pool.length < 4) { toast('Il faut au moins 4 films avec une image pour jouer'); return; }
+  GM.q = { list: shuf(pool).slice(0, 10), i: 0, score: 0 };
+  quizAsk();
+}
+async function quizAsk() {
+  const Q = GM.q, f = Q.list[Q.i]; Q.hint = 0; Q.picked = -1; Q.line = ''; Q.kind = 'img';
+  const subs = (f.extSubs || []).filter(x => x.fmt === 'srt' || x.fmt === 'vtt');
+  if (subs.length && (!cardImg(f) || Math.random() < store.get('qzsub', 0.4))) {
+    try { Q.line = pickLine(await api.subs(f.path, { type: 'ext', path: subs[0].path })); } catch (e) {}
+    if (Q.line) Q.kind = 'sub';
+  }
+  if (Q.kind === 'img' && !cardImg(f)) { Q.list.splice(Q.i, 1); if (Q.i >= Q.list.length) return quizEnd(); return quizAsk(); }
+  Q.opts = shuf([f, ...shuf(movies.filter(m => m.gk !== f.gk)).slice(0, 3)]);
+  quizPaint();
+}
+function quizPaint() {
+  const Q = GM.q, f = Q.list[Q.i], done = Q.picked >= 0, blur = done ? 0 : [22, 10, 3][Q.hint];
+  gameSheet('<h3>Quiz</h3><p class="meta">Question ' + (Q.i + 1) + ' sur ' + Q.list.length + ' · score ' + String(Q.score).replace('.', ',') + '</p>' +
+    (Q.kind === 'img' ? '<div class="qimg"><img alt="" src="' + esc(cardImg(f)) + '" style="filter:blur(' + blur + 'px)"></div>' + (!done && Q.hint < 2 ? '<button class="btn sec sm" data-qz="hint">Indice : moins de flou (−0,5 point)</button>' : '') : '<blockquote class="qline">« ' + esc(Q.line) + ' »</blockquote><p class="meta">Dans quel film entend-on cette réplique ?</p>') +
+    '<div class="qopts">' + Q.opts.map((o, i) => '<button class="btn sec qo' + (done ? (o === f ? ' ok' : i === Q.picked ? ' ko' : '') : '') + '" data-qz="pick" data-i="' + i + '"' + (done ? ' disabled' : '') + '>' + esc(T(o)) + '</button>').join('') + '</div>' +
+    (done ? '<p class="cred"><b>' + (Q.opts[Q.picked] === f ? 'Bien joué' : 'Raté, c’était ' + esc(T(f))) + '</b></p><button class="btn pri" data-qz="next">' + (Q.i + 1 >= Q.list.length ? 'Voir mon score' : 'Question suivante') + '</button>' : ''));
+}
+function quizEnd() {
+  const Q = GM.q; D.quiz = D.quiz || { best: 0, plays: 0 }; D.quiz.plays++; if (Q.score >= (D.quiz.best || 0)) { D.quiz.best = Q.score; D.quiz.of = Q.list.length; } saveP('quiz');
+  gameSheet('<h3>Quiz terminé</h3><p class="over"><b>' + String(Q.score).replace('.', ',') + ' sur ' + Q.list.length + '</b> · meilleur score ' + String(D.quiz.best).replace('.', ',') + ' sur ' + (D.quiz.of || Q.list.length) + '</p><div class="acts"><button class="btn pri" data-game="quiz">Rejouer</button><button class="btn sec" data-close>Fermer</button></div>');
+  GM.q = null;
+}
+function duelPair() {
+  const pool = movies.filter(f => D.watched[f.path]); if (pool.length < 2) return null;
+  const el = f => { const v = D.duel.elo[keyOf(f)]; return v == null ? 1000 : v; }, cnt = f => D.duel.cnt[keyOf(f)] || 0;
+  const minC = Math.min(...pool.map(cnt)), A = shuf(pool.filter(f => cnt(f) === minC))[0];
+  const B = pool.filter(f => f !== A).map(f => [Math.abs(el(f) - el(A)) + Math.random() * 150, f]).sort((p, q) => p[0] - q[0])[0][1];
+  return shuf([A, B]);
+}
+function duelPaint() {
+  const pair = GM.d = duelPair();
+  if (!pair) { gameSheet('<h3>Duels</h3><p class="over">Marque au moins 2 films comme vus pour lancer des duels.</p>'); return; }
+  const top = duelTop(10);
+  gameSheet('<h3>Lequel est le meilleur ?</h3><p class="meta">Choisis ton préféré. ' + (D.duel.n ? D.duel.n + ' duel' + (D.duel.n > 1 ? 's' : '') + ' joué' + (D.duel.n > 1 ? 's' : '') + '.' : '') + '</p><div class="duel">' + pair.map((f, i) => '<button class="duelc" data-duel="' + i + '">' + art(f, '', cardImg(f)) + '<p class="nm">' + esc(T(f)) + '</p><p class="sm">' + esc([Y(f), (meta(f) || {}).genres && meta(f).genres[0]].filter(Boolean).join(' · ')) + '</p></button>').join('') + '</div><div class="acts"><button class="btn sec sm" data-duel="skip">Passer</button></div>' +
+    (top.length ? '<h4>Mon top</h4><ol class="duelist">' + top.map(x => '<li><b>' + esc(T(x.f)) + '</b> <span>' + x.elo + '</span></li>').join('') + '</ol>' : ''));
+}
+function duelPick(i) {
+  const pair = GM.d; if (!pair) return;
+  const w = pair[i], l = pair[1 - i], kw = keyOf(w), kl = keyOf(l), d = D.duel;
+  const rw = d.elo[kw] == null ? 1000 : d.elo[kw], rl = d.elo[kl] == null ? 1000 : d.elo[kl], ex = 1 / (1 + Math.pow(10, (rl - rw) / 400));
+  d.elo[kw] = rw + 32 * (1 - ex); d.elo[kl] = rl - 32 * (1 - ex);
+  d.cnt[kw] = (d.cnt[kw] || 0) + 1; d.cnt[kl] = (d.cnt[kl] || 0) + 1; d.n++;
+  saveP('duel'); duelPaint();
+}
+function homeCustPaint() {
+  const h = D.home = D.home || { order: [], hide: {} }, list = homeSorted(homeAll), box = $('#hcl'); if (!box) return;
+  box.innerHTML = list.map(([k, t], i) => '<div class="hcrow' + (h.hide[k] ? ' off' : '') + '"><span>' + t + '</span><button class="btn sec sm" data-hc="up" data-k="' + esc(k) + '" aria-label="Monter"' + (i ? '' : ' disabled') + '>↑</button><button class="btn sec sm" data-hc="down" data-k="' + esc(k) + '" aria-label="Descendre"' + (i < list.length - 1 ? '' : ' disabled') + '>↓</button><button class="btn sec sm" data-hc="tog" data-k="' + esc(k) + '">' + (h.hide[k] ? 'Afficher' : 'Masquer') + '</button></div>').join('');
+}
+function homeCust(a, k) {
+  const h = D.home = D.home || { order: [], hide: {} }, keys = homeSorted(homeAll).map(x => x[0]);
+  if (a === 'open') { gameSheet('<h3>Personnaliser l’accueil</h3><p class="meta">Monte, descends ou masque des rangées. Ça ne change que ton profil.</p><div class="hcl" id="hcl"></div><div class="acts"><button class="btn sec" data-hc="reset">Tout remettre par défaut</button></div>'); homeCustPaint(); return; }
+  if (a === 'reset') { D.home = { order: [], hide: {} }; }
+  else if (a === 'tog') { if (h.hide[k]) delete h.hide[k]; else h.hide[k] = 1; }
+  else { const i = keys.indexOf(k), j = a === 'up' ? i - 1 : i + 1; if (i < 0 || j < 0 || j >= keys.length) return; [keys[i], keys[j]] = [keys[j], keys[i]]; h.order = keys; }
+  saveP('home'); homeCustPaint(); scheduleRender();
+}
+// mode soirée : écran d'attente avant une séance programmée
+const EV = { off: new Set(), id: '' };
+function tickEvening() {
+  const el = $('#evening'); if (!el || !me) return;
+  const now = Date.now(), ok = store.get('evening', true) && $('#who').hidden && $('#player').hidden;
+  const x = ok ? (D.sessions || []).filter(q => !EV.off.has(q.id) && q.at - now <= 10 * 60e3 && q.at - now > -60e3 && keyItem(q.key)).sort((a, b) => a.at - b.at)[0] : null;
+  if (!x) { if (!el.hidden) { el.hidden = true; EV.id = ''; } return; }
+  const it = keyItem(x.key);
+  if (el.hidden || EV.id !== x.id) {
+    EV.id = x.id; el.hidden = false;
+    const img = it.eps ? cardImg(it.eps[0]) : heroImg(it);
+    el.innerHTML = '<div class="evbg"' + (img ? ' style="background-image:url(\'' + esc(img) + '\')"' : '') + '></div><div class="evin"><p class="evk">La séance commence bientôt</p><h2>' + esc(it.eps ? showTitle(it) : T(it)) + '</h2><p class="evc" id="evC"></p><p class="meta">Prévue à ' + esc(new Date(x.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })) + '. Installe-toi, ça démarre tout seul.</p><div class="acts"><button class="btn pri" data-ev="go">Lancer maintenant</button><button class="btn sec" data-ev="later">Plus tard</button></div></div>';
+  }
+  const left = Math.max(0, Math.ceil((x.at - now) / 1000));
+  $('#evC').textContent = String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(left % 60).padStart(2, '0');
+  if (x.at <= now) evGo(x);
+}
+function evGo(x) {
+  const it = keyItem(x.key); EV.off.add(x.id); $('#evening').hidden = true; EV.id = '';
+  x.fired = true; saveP('sessions');
+  if (it) openPlayer(it.eps ? showResume(it) : it);
+}
+setInterval(tickEvening, 1000);
+function applyUi() {
+  const z = Number(store.get('ui', 1)) || 1;
+  document.documentElement.style.zoom = z === 1 ? '' : String(z);
+  document.documentElement.classList.toggle('hc', !!store.get('hc', false));
+}
+function jingle() {
+  if (!store.get('jingle', true) || document.visibilityState !== 'visible') return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    const ac = new AC(), t0 = ac.currentTime + 0.05, master = ac.createGain(); master.gain.value = 0.12; master.connect(ac.destination);
+    [523.25, 659.25, 783.99, 1046.5].forEach((fr, i) => { const o = ac.createOscillator(), g = ac.createGain(), st = t0 + i * 0.16; o.type = 'sine'; o.frequency.value = fr; g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(1, st + 0.03); g.gain.exponentialRampToValueAtTime(0.001, st + 0.7); o.connect(g); g.connect(master); o.start(st); o.stop(st + 0.75); });
+    setTimeout(() => { try { ac.close(); } catch (e) {} }, 1800);
+  } catch (e) {}
+}
+
 function openCine(id) {
   const x = cinema && [...cinema.now, ...cinema.soon].find(c => c.id === id); if (!x) return;
   tfx({ id: x.id, title: x.title, date: x.date, year: (x.date || '').slice(0, 4), poster: x.poster, vote: x.vote });
@@ -2200,6 +2346,7 @@ async function openSettings() {
   $('#settings').classList.add('on');
   $$('[data-local]').forEach(b => b.setAttribute('aria-checked', String(!!store.get(b.dataset.local, LOCAL_ON.includes(b.dataset.local)))));
   $$('#cardSize [data-cs]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.cs) === store.get('cs', 1))));
+  $$('#uiSize [data-ui]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.ui) === (Number(store.get('ui', 1)) || 1))));
   paintHidden();
   if (!desk) {
     if (!$('#remoteBtn')) { const b = document.createElement('button'); b.className = 'btn sec'; b.id = 'remoteBtn'; b.textContent = 'Télécommande du PC'; b.onclick = openRemote; $('#switchProfile').parentNode.prepend(b); }
@@ -2274,7 +2421,8 @@ if (desk) {
 $('#settings').addEventListener('click', async e => {
   const o = e.target.closest('[data-opt]'), l = e.target.closest('[data-local]'), rm = e.target.closest('[data-rmdir]'), od = e.target.closest('[data-opendir]');
   if (o) { const on = o.getAttribute('aria-checked') !== 'true'; await desk.setOption(o.dataset.opt, on); o.setAttribute('aria-checked', String(on)); }
-  if (l) { const on = l.getAttribute('aria-checked') !== 'true'; store.set(l.dataset.local, on); l.setAttribute('aria-checked', String(on)); if (l.dataset.local === 'tv') tvMode(); if (l.dataset.local === 'trailer' && !on) stopTrailer(); if (l.dataset.local === 'spoil') applySpoil(); if (l.dataset.local === 'light') applyLight(); if (l.dataset.local === 'tilt') applyTilt(); if (l.dataset.local === 'saver') saverArm(); if (l.dataset.local === 'fx') fxStart(); if (l.dataset.local === 'sagas') render(); }
+  if (l) { const on = l.getAttribute('aria-checked') !== 'true'; store.set(l.dataset.local, on); l.setAttribute('aria-checked', String(on)); if (l.dataset.local === 'tv') tvMode(); if (l.dataset.local === 'hc') applyUi(); if (l.dataset.local === 'trailer' && !on) stopTrailer(); if (l.dataset.local === 'spoil') applySpoil(); if (l.dataset.local === 'light') applyLight(); if (l.dataset.local === 'tilt') applyTilt(); if (l.dataset.local === 'saver') saverArm(); if (l.dataset.local === 'fx') fxStart(); if (l.dataset.local === 'sagas') render(); }
+  const ui = e.target.closest('[data-ui]'); if (ui) { store.set('ui', Number(ui.dataset.ui)); applyUi(); $$('#uiSize [data-ui]').forEach(b => b.setAttribute('aria-pressed', String(b === ui))); }
   const cz = e.target.closest('[data-cs]'); if (cz) { store.set('cs', Number(cz.dataset.cs)); applyCardSize(); $$('#cardSize [data-cs]').forEach(b => b.setAttribute('aria-pressed', String(b === cz))); }
   if (rm) { dirs = await desk.removeDir(rm.dataset.rmdir); sig = null; await scan(); openSettings(); }
   if (od) desk.openFolder(od.dataset.opendir);
@@ -2473,7 +2621,7 @@ $('#duo').addEventListener('click', e => {
 // =====================================================================
 // Look and feel: light theme, poster size, tilt, screensaver, seasonal decor, launch animation
 // =====================================================================
-const LOCAL_ON = ['trailer', 'dyn', 'tilt', 'saver', 'fx', 'intro', 'sagas', 'recap'];
+const LOCAL_ON = ['trailer', 'dyn', 'tilt', 'saver', 'fx', 'intro', 'sagas', 'recap', 'jingle', 'evening'];
 function applyLight() { const on = !!store.get('light', false); document.documentElement.classList.toggle('light', on); try { if (desk && desk.setLight) desk.setLight(on); } catch (e) {} const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = on ? '#fbf4f7' : '#0e0a0d'; }
 function applyCardSize() { document.documentElement.style.setProperty('--cs', String(store.get('cs', 1))); }
 function applyTilt() { document.body.classList.toggle('tilt', store.get('tilt', true) && !matchMedia('(prefers-reduced-motion: reduce)').matches); }
@@ -2566,12 +2714,13 @@ function fxMake(anywhere, up) {
 
 // --- launch animation (once per start of the app)
 (function intro() {
+  if (desk) jingle();
   if (!store.get('intro', true) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const el = document.createElement('div'); el.id = 'intro'; el.setAttribute('aria-hidden', 'true');
   el.innerHTML = '<div class="in"><svg viewBox="0 0 28 28"><defs><linearGradient id="lgi" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc2dc"/><stop offset="1" stop-color="#ff5fa2"/></linearGradient></defs><path d="M8 6.2c0-1.4 1.5-2.2 2.7-1.5l12.1 7.8c1.1.7 1.1 2.3 0 3L10.7 23.3C9.5 24 8 23.2 8 21.8z" fill="url(#lgi)"/></svg><span>blush</span></div>';
   document.body.appendChild(el); setTimeout(() => el.remove(), 1900);
 })();
-applyLight(); applyCardSize(); applyTilt(); fxStart(); saverArm();
+applyLight(); applyCardSize(); applyTilt(); applyUi(); fxStart(); saverArm();
 
 // =====================================================================
 // Player extras: screenshot and quote card, mini player, break, preloading, spoilers
@@ -3199,6 +3348,18 @@ document.addEventListener('click', async e => {
   if (fs) { const s = showOf(fs.dataset.fixshow); if (s) openFix({ key: s.key, name: s.name }, true); return; }
   const ts = e.target.closest('[data-tmdbshow]');
   if (ts) { ts.disabled = true; await desk.tmdbShowSet(ts.dataset.tmdbshow, Number(ts.dataset.tid)); toast('Série corrigée, mise à jour en cours…'); closeAll(); return; }
+  const gm = e.target.closest('[data-game]'); if (gm) { if (gm.dataset.game === 'quiz') quizStart(); else duelPaint(); return; }
+  const qz = e.target.closest('[data-qz]');
+  if (qz && GM.q) {
+    const Q = GM.q;
+    if (qz.dataset.qz === 'hint') { Q.hint++; quizPaint(); }
+    else if (qz.dataset.qz === 'pick' && Q.picked < 0) { Q.picked = Number(qz.dataset.i); if (Q.opts[Q.picked] === Q.list[Q.i]) Q.score += Q.hint ? 0.5 : 1; quizPaint(); }
+    else if (qz.dataset.qz === 'next') { Q.i++; if (Q.i >= Q.list.length) quizEnd(); else quizAsk(); }
+    return;
+  }
+  const dl = e.target.closest('[data-duel]'); if (dl) { if (dl.dataset.duel === 'skip') duelPaint(); else duelPick(Number(dl.dataset.duel)); return; }
+  const hc = e.target.closest('[data-hc]'); if (hc) { homeCust(hc.dataset.hc, hc.dataset.k); return; }
+  const ev = e.target.closest('[data-ev]'); if (ev) { const x = (D.sessions || []).find(q => q.id === EV.id); if (ev.dataset.ev === 'go' && x) evGo(x); else { EV.off.add(EV.id); $('#evening').hidden = true; EV.id = ''; } return; }
   const ta = e.target.closest('[data-tfask]'); if (ta) { e.stopPropagation(); askFilm(Number(ta.dataset.tfask), ta); return; }
   const ns = e.target.closest('[data-nosug]'); if (ns) { e.stopPropagation(); D.follow.noSug[ns.dataset.nosug] = 1; saveP('follow'); render(); return; }
   const tf = e.target.closest('[data-tf]'); if (tf) { openTfilm(Number(tf.dataset.tf)); return; }

@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "3.9.0",
+  "version": "3.10.0",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {
@@ -64,5 +64,5 @@
     "multicast-dns": "^7.2.5",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Blush 3.9.0 : le lecteur gagne un panneau « Image et son ». Égaliseur (graves, voix, aigus), volume constant entre films (analyse automatique du film), choix de la sortie audio, zoom pour supprimer les bandes noires (normal, demi, remplir, mémorisé par film), contraste et saturation par film. Les touches média du clavier et l’overlay Windows (lecture, pause, suivant) contrôlent maintenant Blush."
+  "releaseNotes": "Blush 3.10.0 : sous-titres dans deux langues en même temps (seconde ligne choisie dans le menu Langue et sous-titres, mémorisée), clip vidéo de 10 secondes avec le son (bouton dans les options du lecteur, enregistré dans Vidéos > Blush), rappel avant de reprendre un film laissé de côté depuis plus de 2 semaines (résumé, arrêt, dernier signet, reprendre, reculer de 2 min ou recommencer), et avant-séance en option : la bande-annonce d’un film pas encore vu avant de lancer le tien (réglage dans les paramètres, désactivé par défaut)."
 }

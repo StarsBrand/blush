@@ -1039,6 +1039,14 @@ ipcMain.handle('save-image', (_e, name, dataUrl) => {
   let p = path.join(dir, safe + '.png'), i = 1; while (fs.existsSync(p)) p = path.join(dir, safe + ' (' + (++i) + ').png');
   fs.writeFileSync(p, Buffer.from(m[1], 'base64')); return p;
 });
+ipcMain.handle('save-clip', (_e, name, data) => {
+  const buf = Buffer.from(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
+  if (!buf.length || buf.length > 300 * 1024 * 1024) throw new Error('clip invalide');
+  const dir = path.join(app.getPath('videos'), 'Blush'); fs.mkdirSync(dir, { recursive: true });
+  const safe = String(name || 'Clip').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Clip';
+  let p = path.join(dir, safe + '.webm'), i = 1; while (fs.existsSync(p)) p = path.join(dir, safe + ' (' + (++i) + ').webm');
+  fs.writeFileSync(p, buf); return p;
+});
 ipcMain.handle('reveal', (_e, p) => { if (allowed(p)) shell.showItemInFolder(p); return true; });
 ipcMain.handle('open-folder', (_e, p) => shell.openPath(p));
 ipcMain.handle('pick-folder', async (_e, current) => {

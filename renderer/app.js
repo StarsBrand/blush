@@ -919,7 +919,7 @@ async function openPlayer(f, fromStart, opts = {}) {
   closeAll();
   stopTrailer();
   miniOff(); endBreak(false); queueDrop(f); warmStop();
-  P.film = f; P.forceStream = false; P.enc = false; P.cues = []; P.subKey = 'off'; P.sprite = null; P.skipped = {}; P.ab = { a: null, b: null }; P.pre = null;
+  P.film = f; P.forceStream = false; P.enc = false; P.cues = []; P.subKey = 'off'; P.cues2 = []; P.subKey2 = 'off'; P.sprite = null; P.skipped = {}; P.ab = { a: null, b: null }; P.pre = null;
   P.v.style.transform = ''; P.norm = null; P.crop = null;
   tint(P.el, f); applyAmb();
   D.seen[f.path] = Date.now(); saveP('seen');
@@ -938,7 +938,16 @@ async function openPlayer(f, fromStart, opts = {}) {
   P.audio = pickAudio(P.pr, f);
   P.enc = !P.pr.vcopy;
   const p = progress[f.id];
-  const start = opts.at != null ? opts.at : p && !fromStart && p.t < P.dur - 5 ? p.t : 0;
+  let start = opts.at != null ? opts.at : p && !fromStart && p.t < P.dur - 5 ? p.t : 0;
+  if (!keepCast && opts.at == null) {
+    if (start > 60 && p && p.at && Date.now() - p.at > 14 * 864e5 && store.get('recap', true)) {
+      const r = await recapStage(f, p, start); if (P.film !== f) return;
+      if (r === 'begin') start = 0; else if (r === 'back') start = Math.max(0, start - 120);
+    } else if (start === 0 && store.get('preroll', false) && navigator.onLine !== false) {
+      const n = prerollPick(f);
+      if (n) { await prerollStage(f, n); if (P.film !== f) return; }
+    }
+  }
   if (start && opts.at == null) toast('Reprise à ' + fmtTime(start));
   drawMarks();
   autoSubs();
@@ -1010,7 +1019,7 @@ async function load(t) {
 }
 function closePlayer() {
   if (!P.film && P.el.hidden) return;
-  msClear();
+  msClear(); if (P.preRes) P.preRes(); clipStop();
   saveProgress(true);
   if (me) saveP('stats');
   if (P.cast) { desk.cast('stop'); P.cast = null; $('#castOv').hidden = true; P.el.classList.remove('casting'); $('#pCast').classList.remove('on'); }
@@ -1144,17 +1153,17 @@ function cueHtml(text) {
   return esc(text.replace(/\{\\[^}]*\}/g, '').replace(/<(?!\/?[ib]>)[^>]*>/g, ''))
     .replace(/&lt;(\/?)([ib])&gt;/g, '<$1$2>').split('\n').map(l => '<span>' + l + '</span>').join('<br>');
 }
-let lastCue = null;
+let lastCue = null, lastCue2 = null;
 const subOff = () => (P.film && (D.filmPrefs[P.film.path] || {}).off) || 0;
 function loop() {
   cancelAnimationFrame(P.raf);
   const tick = () => {
     if (!P.film) return;
-    if (P.cues.length) {
+    if (P.cues.length || P.cues2.length) {
       const t = cur() - subOff();
-      const c = P.cues.find(x => x.s <= t && x.e >= t) || null;
-      if (c !== lastCue) { lastCue = c; $('#subs').innerHTML = c ? cueHtml(c.text) : ''; }
-    } else if (lastCue) { lastCue = null; $('#subs').innerHTML = ''; }
+      const c = P.cues.length ? P.cues.find(x => x.s <= t && x.e >= t) || null : null, c2 = P.cues2.length ? P.cues2.find(x => x.s <= t && x.e >= t) || null : null;
+      if (c !== lastCue || c2 !== lastCue2) { lastCue = c; lastCue2 = c2; $('#subs').innerHTML = (c2 ? '<div class="s2">' + cueHtml(c2.text) + '</div>' : '') + (c ? cueHtml(c.text) : ''); }
+    } else if (lastCue || lastCue2) { lastCue = null; lastCue2 = null; $('#subs').innerHTML = ''; }
     if (P.ab && P.ab.a != null && P.ab.b != null && P.dragging === false && playing() && cur() >= P.ab.b) seekTo(P.ab.a);
     trackStats();
     P.raf = requestAnimationFrame(tick);
@@ -1167,7 +1176,8 @@ function subOptions() {
   for (const s of (pr && pr.subs) || []) if (s.text) out.push({ key: 'e:' + s.i, label: (langName(s.lang) || 'Piste ' + (s.i + 1)) + (s.title ? ' (' + s.title + ')' : '') + (s.forced ? ' · forcés' : ''), spec: { type: 'emb', i: s.i }, lang: s.lang, forced: s.forced });
   return out;
 }
-function autoSubs() {
+function autoSubs() { autoSubs1(); autoSubs2(); }
+function autoSubs1() {
   const fp = D.filmPrefs[P.film.path];
   if (fp && fp.s) { if (fp.s !== 'off' && subOptions().some(x => x.key === fp.s)) setSub(fp.s, true); return; }
   const ssl = showPrefGet(P.film, 'sl');
@@ -1181,8 +1191,27 @@ function autoSubs() {
   const o = subOptions().find(x => (x.lang || '').toLowerCase() === want && !x.forced);
   if (o) setSub(o.key, true);
 }
+function autoSubs2() {
+  const fp = D.filmPrefs[P.film.path]; let o = null;
+  if (fp && fp.s2) { if (fp.s2 !== 'off') o = subOptions().find(x => x.key === fp.s2); }
+  else if (D.prefs.subLang2 && D.prefs.subLang2 !== 'off') o = subOptions().find(x => (x.lang || '').toLowerCase() === D.prefs.subLang2 && !x.forced);
+  if (o && o.key !== P.subKey) setSub2(o.key, true);
+}
+async function setSub2(key, silent) {
+  P.subKey2 = key; P.cues2 = []; lastCue2 = null;
+  if (!silent) { const o = subOptions().find(x => x.key === key); D.prefs.subLang2 = key === 'off' ? 'off' : ((o && o.lang) || '').toLowerCase(); saveP('prefs'); filmPref(P.film, 's2', key); }
+  buildMenu();
+  if (key === 'off') return;
+  const o = subOptions().find(x => x.key === key); if (!o) return;
+  if (!silent) toast('Chargement de la seconde ligne…');
+  try {
+    const vtt = await api.subs(P.film.path, o.spec);
+    if (P.subKey2 === key) { P.cues2 = parseVtt(vtt); if (!silent) toast(P.cues2.length ? 'Seconde ligne activée' : 'Sous-titres vides'); }
+  } catch (e) { toast('Sous-titres illisibles'); }
+}
 async function setSub(key, silent) {
-  P.subKey = key; P.cues = []; $('#subs').innerHTML = '';
+  if (key !== 'off' && key === P.subKey2) setSub2('off', silent);
+  P.subKey = key; P.cues = []; lastCue = null; $('#subs').innerHTML = '';
   if (!silent) { D.prefs.subLang = key === 'off' ? 'off' : ((subOptions().find(x => x.key === key) || {}).lang || '').toLowerCase(); saveP('prefs'); filmPref(P.film, 's', key); showPrefSet(P.film, 'sl', key === 'off' ? 'off' : ((subOptions().find(x => x.key === key) || {}).lang || '').toLowerCase()); }
   buildMenu();
   if (P.cast) { castLoadAt(cur()); if (key === 'off') return; }
@@ -1204,6 +1233,7 @@ function buildMenu() {
     subs.map(s => '<button data-sub="' + esc(s.key) + '" role="menuitemradio" aria-checked="' + (P.subKey === s.key) + '">' + esc(s.label) + '</button>').join('') +
     (subs.length ? '' : '<p class="psub">Aucun sous-titre texte dans ce fichier.</p>');
   $('#mOs').innerHTML = desk ? '<button class="osbtn" data-os="fr">Chercher des sous-titres FR en ligne</button>' : '';
+  $('#mSubs2').innerHTML = subs.length > 1 ? '<button data-sub2="off" role="menuitemradio" aria-checked="' + (P.subKey2 === 'off') + '">Aucune</button>' + subs.filter(x => x.key !== P.subKey).map(x => '<button data-sub2="' + esc(x.key) + '" role="menuitemradio" aria-checked="' + (P.subKey2 === x.key) + '">' + esc(x.label) + '</button>').join('') : '<p class="psub">Il faut au moins deux sous-titres texte pour en afficher deux à la fois.</p>';
 }
 async function osFind(lang) {
   const box = $('#mOs');
@@ -1300,6 +1330,7 @@ $('#pOpts').addEventListener('click', e => {
   else if (b.dataset.brk) startBreak(Number(b.dataset.brk));
   else if (b.id === 'oSnap') snap(false);
   else if (b.id === 'oQuote') snap(true);
+  else if (b.id === 'oClip') clip10();
   else if (/^oOff/.test(b.id || '')) { const st = { oOffM: -0.5, oOffM1: -0.1, oOffP1: 0.1, oOffP: 0.5 }[b.id]; filmPref(P.film, 'off', b.id === 'oOff0' ? 0 : Math.round((subOff() + st) * 10) / 10); }
   else if (b.id === 'partyBtn') { if (party.on) leaveParty(); else startParty(); }
   buildOpts();
@@ -1430,7 +1461,8 @@ function dialogBoost() {
       const comp = AC.createDynamicsCompressor(); comp.attack.value = 0.01; comp.release.value = 0.25;
       const gain = AC.createGain();
       const lim = AC.createDynamicsCompressor(); lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
-      nodes = { src, low, mid, eqL, eqM, eqH, comp, gain, lim };
+      const tap = AC.createMediaStreamDestination();
+      nodes = { src, low, mid, eqL, eqM, eqH, comp, gain, lim, tap };
       applySink();
     }
     const n = nodes, eq = eqVals();
@@ -1444,8 +1476,8 @@ function dialogBoost() {
       let c = n.src; const link = x => { c.connect(x); c = x; };
       [n.eqL, n.eqM, n.eqH].forEach(link);
       if (dia || night) [n.low, n.mid, n.comp].forEach(link);
-      link(n.gain); link(n.lim); c.connect(AC.destination);
-    } else n.src.connect(AC.destination);
+      link(n.gain); link(n.lim); c.connect(AC.destination); c.connect(n.tap);
+    } else { n.src.connect(AC.destination); n.src.connect(n.tap); }
     if (AC.state === 'suspended') AC.resume();
   } catch (e) { toast('Réglage du son indisponible ici'); }
 }
@@ -1500,12 +1532,13 @@ $('#pLang').onclick = () => { buildMenu(); togglePanel('#pMenu'); };
 $('#pGear').onclick = () => { buildOpts(); togglePanel('#pOpts'); };
 $('#keysClose').onclick = () => { $('#keys').hidden = true; };
 $('#pMenu').addEventListener('click', e => {
-  const a = e.target.closest('[data-audio]'), s = e.target.closest('[data-sub]'), o = e.target.closest('[data-os]'), od = e.target.closest('[data-osdl]');
+  const a = e.target.closest('[data-audio]'), s = e.target.closest('[data-sub]'), s2 = e.target.closest('[data-sub2]'), o = e.target.closest('[data-os]'), od = e.target.closest('[data-osdl]');
   if (a) {
     const i = Number(a.dataset.audio);
     if (i !== P.audio) { const tr = P.pr.audios.find(x => x.i === i); D.prefs.audioLang = (tr.lang || tr.title || '').toLowerCase(); saveP('prefs'); filmPref(P.film, 'a', i); showPrefSet(P.film, 'al', (tr.lang || tr.title || '').toLowerCase()); P.audio = i; reload(cur()); toast('Langue : ' + (langName(tr.lang) || 'piste ' + (i + 1))); }
     buildMenu();
   } else if (s) setSub(s.dataset.sub);
+  else if (s2) setSub2(s2.dataset.sub2);
   else if (o) osFind(o.dataset.os);
   else if (od) osGet(od.dataset.osdl);
 });
@@ -2243,7 +2276,7 @@ $('#duo').addEventListener('click', e => {
 // =====================================================================
 // Look and feel: light theme, poster size, tilt, screensaver, seasonal decor, launch animation
 // =====================================================================
-const LOCAL_ON = ['trailer', 'dyn', 'tilt', 'saver', 'fx', 'intro', 'sagas'];
+const LOCAL_ON = ['trailer', 'dyn', 'tilt', 'saver', 'fx', 'intro', 'sagas', 'recap'];
 function applyLight() { const on = !!store.get('light', false); document.documentElement.classList.toggle('light', on); try { if (desk && desk.setLight) desk.setLight(on); } catch (e) {} const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = on ? '#fbf4f7' : '#0e0a0d'; }
 function applyCardSize() { document.documentElement.style.setProperty('--cs', String(store.get('cs', 1))); }
 function applyTilt() { document.body.classList.toggle('tilt', store.get('tilt', true) && !matchMedia('(prefers-reduced-motion: reduce)').matches); }
@@ -2346,6 +2379,77 @@ applyLight(); applyCardSize(); applyTilt(); fxStart(); saverArm();
 // =====================================================================
 // Player extras: screenshot and quote card, mini player, break, preloading, spoilers
 // =====================================================================
+// --- clip vidéo de 10 s
+let clipRec = null;
+function clipStop() { if (clipRec && clipRec.rec.state !== 'inactive') { try { clipRec.rec.stop(); } catch (e) {} } }
+function clip10() {
+  const v = P.v, f = P.film;
+  if (!f || P.cast || !v.videoWidth) { toast(P.cast ? 'Clip impossible pendant la diffusion' : 'Clip indisponible pour le moment'); return; }
+  if (v.paused) { toast('Lance la lecture pour enregistrer un clip'); return; }
+  if (clipRec) { toast('Un clip est déjà en cours'); return; }
+  if (!v.captureStream || typeof MediaRecorder === 'undefined') { toast('Clip indisponible sur cet appareil'); return; }
+  const vs = v.captureStream(), at = AC && nodes && nodes.tap ? nodes.tap.stream.getAudioTracks() : vs.getAudioTracks();
+  const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
+  let rec; try { rec = new MediaRecorder(new MediaStream([...vs.getVideoTracks(), ...at]), mime ? { mimeType: mime, videoBitsPerSecond: 4e6 } : {}); } catch (e) { toast('Clip indisponible sur cet appareil'); return; }
+  const chunks = [], name = snapName('clip'), dot = $('#recDot'); let left = 10;
+  clipRec = { rec };
+  rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  const tick = setInterval(() => { left--; dot.textContent = 'Clip ' + Math.max(left, 0) + ' s'; if (left <= 0) clipStop(); }, 1000);
+  rec.onstop = async () => {
+    clearInterval(tick); dot.hidden = true; clipRec = null;
+    const blob = new Blob(chunks, { type: 'video/webm' });
+    if (!blob.size) { toast('Clip vide'); return; }
+    if (desk && desk.saveClip) desk.saveClip(name, await blob.arrayBuffer()).then(() => toast('Clip enregistré dans Vidéos > Blush')).catch(e => toast('Enregistrement impossible : ' + e.message));
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name + '.webm'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Clip téléchargé'); }
+  };
+  dot.textContent = 'Clip 10 s'; dot.hidden = false;
+  rec.start(1000);
+}
+// --- avant-séance et rappel avant reprise
+function preStage(html, secs, onReady) {
+  return new Promise(res => {
+    const ov = $('#preov'), box = ov.firstElementChild; let done = false, left = secs, tm = null;
+    const end = r => { if (done) return; done = true; clearInterval(tm); P.preRes = null; ov.hidden = true; box.innerHTML = ''; res(r); };
+    P.preRes = () => end('close');
+    box.innerHTML = html; ov.hidden = false; $('#spin').hidden = true;
+    ov.onclick = e => { const b = e.target.closest('[data-pre]'); if (b) end(b.dataset.pre); };
+    if (secs) tm = setInterval(() => { left--; const c = $('#preCount'); if (c) c.textContent = left; if (left <= 0) end('timeout'); }, 1000);
+    const first = box.querySelector('button'); if (first) first.focus();
+    if (onReady) onReady(box, end);
+  });
+}
+const agoTxt = ms => { const d = Math.round(ms / 864e5); return d < 60 ? Math.round(d / 7) + ' semaines' : Math.round(d / 30) + ' mois'; };
+function recapStage(f, p, start) {
+  const m = f.ep ? epMeta(f) : meta(f), sm = f.ep ? showMeta(f.ep.key) : null;
+  let ov = (m && m.overview) || (sm && sm.overview) || '';
+  if (ov.length > 340) ov = ov.slice(0, 340).replace(/\s+\S*$/, '') + '…';
+  const bk = bkOf(f).filter(b => b.t <= start + 5).pop();
+  const html = '<span class="tag">Tu en étais là</span><h3>' + esc(T(f) + (f.ep ? ' ' + epCode(f) : '')) + '</h3>' + (ov ? '<p>' + esc(ov) + '</p>' : '') +
+    '<p class="meta2">' + esc('Dernier visionnage il y a ' + agoTxt(Date.now() - p.at) + ' · arrêt à ' + fmtTime(start) + (P.dur ? ' sur ' + fmtTime(P.dur) : '') + (bk ? ' · dernier signet à ' + fmtTime(bk.t) + (bk.note ? ' : « ' + bk.note + ' »' : '') : '')) + '</p>' +
+    '<div class="acts"><button class="btn pri" data-pre="resume">' + ICON.play + '<span>Reprendre à ' + fmtTime(start) + ' (<span id="preCount">20</span>)</span></button><button class="btn sec" data-pre="back">Reculer de 2 min</button><button class="btn sec" data-pre="begin">Depuis le début</button></div>';
+  return preStage(html, 20);
+}
+function prerollPick(f) {
+  const cand = movies.filter(x => x.id !== f.id && !D.watched[x.path] && !progress[x.id] && (meta(x) || {}).trailer);
+  if (!cand.length) return null;
+  const g = new Set((meta(f) || {}).genres || []), same = cand.filter(x => ((meta(x) || {}).genres || []).some(y => g.has(y)));
+  const pool = same.length ? same : cand;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+async function prerollStage(f, n) {
+  const m = meta(n);
+  const html = '<span class="tag">Avant la séance</span><h3>' + esc(T(n)) + (Y(n) ? ' <small>(' + esc(Y(n)) + ')</small>' : '') + '</h3><div class="frame"><iframe title="Bande-annonce" allow="autoplay; encrypted-media" src="https://www.youtube-nocookie.com/embed/' + enc(m.trailer) + '?autoplay=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1"></iframe></div>' +
+    '<div class="acts"><button class="btn pri" data-pre="go">' + ICON.play + '<span>Lancer ' + esc(T(f)) + ' (<span id="preCount">60</span>)</span></button><button class="btn sec" data-pre="list">Ajouter à Ma liste</button></div>';
+  let off = null;
+  const r = await preStage(html, 60, (box, end) => {
+    const fr = box.querySelector('iframe');
+    if (fr) fr.addEventListener('load', () => { try { fr.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); } catch (e) {} });
+    const h = e => { if (e.origin !== 'https://www.youtube-nocookie.com') return; try { const d = JSON.parse(e.data); if (d.event === 'onStateChange' && d.info === 0) end('timeout'); } catch (err) {} };
+    window.addEventListener('message', h); off = () => window.removeEventListener('message', h);
+  });
+  if (off) off();
+  if (r === 'list' && me) { D.list[keyOf(n)] = Date.now(); saveP('list'); toast('Ajouté à Ma liste : ' + T(n)); }
+}
 function snapName(tag) {
   const f = P.film, t = Math.floor(cur()), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), sec = t % 60;
   return (T(f) + (f.ep ? ' ' + epCode(f) : '') + ' ' + tag + ' ' + (h ? h + 'h' : '') + String(m).padStart(h ? 2 : 1, '0') + 'm' + String(sec).padStart(2, '0') + 's').replace(/[\\/:*?"<>|]+/g, ' ');

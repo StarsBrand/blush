@@ -81,6 +81,8 @@
     </div>
     <h4>Affichage</h4>
     <div class="toggle-row"><button class="switch" data-local="trailer" role="switch" aria-checked="true"><i></i></button><span>Bande-annonce automatique sur l’accueil</span></div>
+    <div class="toggle-row"><button class="switch" data-local="preroll" role="switch" aria-checked="false"><i></i></button><span>Avant-séance : bande-annonce d’un film pas encore vu avant de lancer un film</span></div>
+    <div class="toggle-row"><button class="switch" data-local="recap" role="switch" aria-checked="true"><i></i></button><span>Rappel avant de reprendre un film laissé de côté depuis plus de 2 semaines</span></div>
     <div class="toggle-row"><button class="switch" data-local="light" role="switch" aria-checked="false"><i></i></button><span>Thème clair</span></div>
     <label>Taille des affiches</label>
     <div class="seg" id="cardSize"><button data-cs="0.8">Compact</button><button data-cs="1">Normal</button><button data-cs="1.25">Grand</button></div>
@@ -229,6 +231,8 @@
   <video id="vid" preload="auto" playsinline crossorigin="anonymous"></video>
   <div class="subs" id="subs" aria-live="off"></div>
   <div class="spin" id="spin" hidden></div>
+  <div class="preov" id="preov" hidden><div class="pin"></div></div>
+  <div class="recdot" id="recDot" hidden></div>
   <div class="pbig" id="pbig" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.5c0-1 1.1-1.6 1.9-1.1l10 6.5c.8.5.8 1.7 0 2.2l-10 6.5c-.8.5-1.9-.1-1.9-1.1z"/></svg></div>
   <div class="ptop">
     <button class="icon" id="pBack" aria-label="Retour"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
@@ -242,7 +246,7 @@
   <div class="pmsg" id="pMsg" hidden><p id="pMsgTx"></p><div class="acts"><button class="btn pri desk-only" id="pExt">Ouvrir avec mon lecteur</button><button class="btn sec" id="pMsgClose">Fermer</button></div></div>
   <div class="pmenu" id="pCastMenu" hidden><div><h4>Diffuser sur</h4><div id="mCast"></div><div class="pickrow mini"><input id="castIp" class="field" placeholder="Adresse IP du Chromecast" inputmode="decimal"><button class="btn sec" id="castAdd">Ajouter</button></div></div></div>
   <div class="castov" id="castOv" hidden><div class="cbg" id="castBg"></div><div class="cin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6"/><path d="M3 13a6 6 0 0 1 6 6M3 16.5A2.5 2.5 0 0 1 5.5 19"/><circle cx="3.5" cy="19" r=".8" fill="currentColor"/></svg><p>Lecture sur</p><h3 id="castName"></h3><button class="btn sec" id="castStop">Arrêter la diffusion</button></div></div>
-  <div class="pmenu" id="pMenu" hidden><div><h4>Langue</h4><div id="mAudio"></div></div><div><h4>Sous-titres</h4><div id="mSubs"></div><div id="mOs"></div></div></div>
+  <div class="pmenu" id="pMenu" hidden><div><h4>Langue</h4><div id="mAudio"></div></div><div><h4>Sous-titres</h4><div id="mSubs"></div><div id="mOs"></div></div><div style="grid-column:1/-1"><h4>Seconde ligne de sous-titres <small>(deux langues en même temps)</small></h4><div id="mSubs2"></div></div></div>
   <div class="pmenu" id="pMarks" hidden><div style="grid-column:1/-1"><h4>Signets</h4><div class="pickrow mini"><input id="bkNote" class="field" maxlength="120" placeholder="Note (facultatif)" aria-label="Note du signet"><button class="btn pri sm" id="bkAdd">Poser ici</button></div><div id="bkList"></div></div></div>
   <div class="pmenu" id="pOpts" hidden>
     <div>
@@ -268,7 +272,7 @@
       <p class="olbl">Position</p><div class="seg" id="oPos"></div>
       <p class="olbl">Décalage <b id="oOffTx">0,0 s</b></p><div class="seg"><button id="oOffM">−0,5 s</button><button id="oOffM1">−0,1 s</button><button id="oOff0">0</button><button id="oOffP1">+0,1 s</button><button id="oOffP">+0,5 s</button></div>
       <h4 style="margin-top:14px">Garder un souvenir</h4>
-      <div class="seg"><button id="oSnap">Capture d’écran</button><button id="oQuote">Carte de citation</button></div>
+      <div class="seg"><button id="oSnap">Capture d’écran</button><button id="oQuote">Carte de citation</button><button id="oClip">Clip de 10 s</button></div>
       <h4 style="margin-top:14px">Ensemble</h4>
       <button class="btn sec" id="partyBtn">Lancer une watch party</button>
     </div>

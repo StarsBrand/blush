@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld('blush', {
   openUrl: u => ipcRenderer.invoke('open-url', u),
   reveal: p => ipcRenderer.invoke('reveal', p),
   saveImage: (name, data) => ipcRenderer.invoke('save-image', name, data),
+  saveClip: (name, data) => ipcRenderer.invoke('save-clip', name, data),
   openFolder: p => ipcRenderer.invoke('open-folder', p),
   pickFolder: current => ipcRenderer.invoke('pick-folder', current),
   pickPoster: (filmPath, oldPoster) => ipcRenderer.invoke('pick-poster', filmPath, oldPoster),

@@ -1499,7 +1499,33 @@ function shiftVtt(vtt, off) {
   }
   return out.join('\n');
 }
+// faux Chromecast pour les tests automatiques (BLUSH_FAKE_CAST=1) : même délais et statuts périmés qu'un vrai
+const fakeCast = { m: null, next: null, poll: null, gen: 0 };
+function fakeCastLog(o) { try { if (process.env.BLUSH_FAKE_CAST_LOG) fs.appendFileSync(process.env.BLUSH_FAKE_CAST_LOG, JSON.stringify(o) + '\n'); } catch (e) {} }
+const fakeNow = m => m.paused ? m.base : m.base + (Date.now() - m.at) / 1000;
+async function fakeCastDo(action, arg) {
+  const f = fakeCast;
+  if (action === 'discover') return [{ type: 'cast', ip: '10.9.9.9', port: 8009, name: 'Faux Chromecast', model: 'test' }];
+  if (action === 'load') {
+    fakeCastLog({ load: { direct: !!arg.direct, t: arg.t, off: arg.off } });
+    const g = ++f.gen;
+    if (!f.poll) f.poll = setInterval(() => { if (f.m) notify('cast-status', { state: f.m.paused ? 'PAUSED' : 'PLAYING', time: fakeNow(f.m), idle: '', tracks: [] }); }, 1000);
+    await new Promise(r => setTimeout(r, 1500));
+    if (g !== f.gen) return null;
+    f.m = { base: arg.direct ? arg.t : 0, at: Date.now(), paused: false };
+    const st = { state: 'PLAYING', time: f.m.base, idle: '', tracks: [] };
+    notify('cast-status', st); return st;
+  }
+  if (!f.m) return false;
+  fakeCastLog({ [action]: arg == null ? true : arg });
+  if (action === 'seek') { await new Promise(r => setTimeout(r, 400)); f.m.base = Number(arg) || 0; f.m.at = Date.now(); }
+  else if (action === 'pause') { f.m.base = fakeNow(f.m); f.m.paused = true; }
+  else if (action === 'play') { f.m.at = Date.now(); f.m.paused = false; }
+  else if (action === 'stop') { clearInterval(f.poll); f.poll = null; f.m = null; f.gen++; }
+  return true;
+}
 ipcMain.handle('cast', async (_e, action, arg) => {
+  if (process.env.BLUSH_FAKE_CAST) return fakeCastDo(action, arg);
   if (action === 'discover') return discoverDevices();
   if (action === 'addIp') {
     if (!(await castProbeIp(arg))) throw new Error('aucun Chromecast à cette adresse');

@@ -2374,19 +2374,30 @@ function paintRemoteSet(s) {
   const info = $('#remInfo');
   info.hidden = !on;
   info.textContent = on && s.remoteUrl ? 'Accessible sur ' + s.remoteUrl + ' après connexion. Le PC doit rester allumé avec Blush ouvert.' : '';
+  $('#remEditRow').hidden = !(on || s.hasToken) || $('#remBox').dataset.open === '1';
 }
+let remEditing = false;
+$('#remEdit').onclick = async () => {
+  remEditing = true;
+  const s = await desk.settings();
+  if (s.remote) await desk.setRemote(false);
+  $('#remBox').dataset.open = '1';
+  paintRemoteSet(await desk.settings());
+  $('#remToken').focus();
+};
 $('#remTog').onclick = async () => {
   const s = await desk.settings();
   if (s.remote) { $('#remBox').dataset.open = '0'; paintRemoteSet(await desk.setRemote(false).then(() => desk.settings())); return; }
   $('#remBox').dataset.open = $('#remBox').dataset.open === '1' ? '0' : '1';
-  if (s.hasToken && $('#remBox').dataset.open === '1' && s.remoteUrl) { $('#remBox').dataset.open = '0'; await desk.setRemote(true, '', s.remoteUrl); }
+  if ($('#remBox').dataset.open !== '1') remEditing = false;
+  if (!remEditing && s.hasToken && $('#remBox').dataset.open === '1' && s.remoteUrl) { $('#remBox').dataset.open = '0'; await desk.setRemote(true, '', s.remoteUrl); }
   paintRemoteSet(await desk.settings());
 };
 $('#remSave').onclick = async () => {
   const tok = $('#remToken').value.trim(), url = $('#remUrl').value.trim();
   if (!tok) { $('#remToken').focus(); return; }
   if (!/^https:\/\//.test(url)) { $('#remUrl').focus(); toast('L’adresse doit commencer par https://'); return; }
-  $('#remBox').dataset.open = '0'; $('#remToken').value = '';
+  $('#remBox').dataset.open = '0'; $('#remToken').value = ''; remEditing = false;
   await desk.setRemote(true, tok, url);
   paintRemoteSet(await desk.settings());
 };

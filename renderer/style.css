@@ -768,3 +768,15 @@ body.gp .card:focus{transform:scale(1.04)}
 .sgform[hidden],.sgrename[hidden]{display:none}
 .sgform .field,.sgrename .field{padding:8px 10px;min-width:180px}
 .sgrename{margin:-10px 0 18px}
+
+/* lot D */
+.renlist li{display:block;padding:0}
+.renlist label{display:flex;gap:12px;align-items:flex-start;padding:9px 6px;border-top:1px solid #ffffff0d;cursor:pointer}
+.renlist input[type=checkbox]{margin-top:4px;accent-color:var(--pink)}
+.renlist span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.renlist s{color:var(--mute);text-decoration:none;font-size:13px;word-break:break-all}
+.renlist b{font-weight:600}
+.renlist em{font-style:normal;color:var(--mute);font-size:12px}
+.renlist .bfimg{width:46px;aspect-ratio:2/3;object-fit:cover;border-radius:6px;margin-bottom:4px}
+#histOut{margin-top:6px}
+#histOut details{margin-top:8px}

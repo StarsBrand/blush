@@ -457,7 +457,7 @@ async function background() {
 
 // ---------- TMDB ----------
 async function tmdb(p, params = {}) {
-  const u = new URL('https://api.themoviedb.org/3' + p);
+  const u = new URL((process.env.BLUSH_TMDB_BASE || 'https://api.themoviedb.org/3') + p);
   u.searchParams.set('language', 'fr-FR');
   for (const [k, v] of Object.entries(params)) if (v !== '' && v != null) u.searchParams.set(k, v);
   const tok = tmdbToken();
@@ -1031,6 +1031,104 @@ ipcMain.handle('bug-report', () => {
   shell.openExternal('https://github.com/StarsBrand/blush/issues/new?title=' + encodeURIComponent('Bug : ') + '&body=' + encodeURIComponent(body.slice(0, 6000)));
 });
 ipcMain.handle('hub-send', (_e, type, data) => { if (['party', 'remote', 'status', 'hello'].includes(type)) hubBroadcast(type, data || {}, 'desk'); });
+// ---------- renommage propre des fichiers (à la demande, annulable) ----------
+const SAFE_NAME = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim().slice(0, 150);
+function renamePlan() {
+  const taken = new Set(films.map(f => f.path.toLowerCase())), plan = [];
+  for (const f of films) {
+    if (f.ep) continue;
+    const m = metas[keyOf(f.path)];
+    if (!m || m.episode || !m.tmdbId || !SAFE_NAME(m.title)) continue;
+    const dir = path.dirname(f.path), ext = path.extname(f.path), stem = path.basename(f.path, ext);
+    let base = SAFE_NAME(m.title) + (m.year ? ' (' + m.year + ')' : '');
+    if (stem === base) continue;
+    let target = path.join(dir, base + ext);
+    if (target.toLowerCase() === f.path.toLowerCase()) continue;
+    if (taken.has(target.toLowerCase())) {
+      const h = f.probe && f.probe.height ? f.probe.height + 'p' : '';
+      let n = 0, cand = '';
+      while (n < 20) { cand = path.join(dir, base + ' - ' + (h ? h + (n ? ' ' + (n + 1) : '') : String(n + 2)) + ext); if (!taken.has(cand.toLowerCase())) break; n++; cand = ''; }
+      if (!cand) continue;
+      base = path.basename(cand, ext); target = cand;
+    }
+    taken.add(target.toLowerCase());
+    const side = (f.extSubs || []).map(x => x.path), pf = f.poster ? f.poster.replace(/\?v=\d+$/, '') : '';
+    if (pf && path.basename(pf, path.extname(pf)) === stem) side.push(pf);
+    const subs = [];
+    for (const sp of side) {
+      const b = path.basename(sp);
+      if (path.dirname(sp).toLowerCase() !== dir.toLowerCase() || !b.startsWith(stem + '.')) continue;
+      const to = path.join(dir, base + b.slice(stem.length));
+      if (!fs.existsSync(to)) subs.push({ from: sp, to });
+    }
+    plan.push({ id: f.id, from: f.path, to: target, name: f.name, newName: path.basename(target), folder: f.folder || '', subs });
+  }
+  return plan;
+}
+function remapDeep(v, map) {
+  if (typeof v === 'string') return map.has(v) ? map.get(v) : v;
+  if (Array.isArray(v)) return v.map(x => remapDeep(x, map));
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) o[map.has(k) ? map.get(k) : k] = remapDeep(x, map); return o; }
+  return v;
+}
+// réécrit tout ce qui référence un chemin ou un identifiant de film : historique, notes, caches, fiches
+function migratePaths(pairs) {
+  const map = new Map();
+  for (const x of pairs) { map.set(x.from, x.to); map.set('f:' + x.from, 'f:' + x.to); map.set(idOf(x.from), idOf(x.to)); }
+  state = remapDeep(state, map); saveJson('state.json', state);
+  for (const x of pairs) {
+    const ok = keyOf(x.from), nk = keyOf(x.to);
+    for (const st of [metas, probes, levels]) if (st[ok]) { st[nk] = st[ok]; delete st[ok]; }
+    if (config.overrides && config.overrides[ok]) { config.overrides[nk] = config.overrides[ok]; delete config.overrides[ok]; }
+    for (const dir of ['thumbs', 'sprites']) { try { fs.renameSync(ud(dir, idOf(x.from) + '.jpg'), ud(dir, idOf(x.to) + '.jpg')); } catch (e) {} }
+  }
+  saveJson('metas.json', metas); saveJson('probes.json', probes); saveJson('levels.json', levels); saveJson('config.json', config);
+  if (known === undefined) { const k = loadJson('known.json', null); known = Array.isArray(k) ? new Set(k) : null; }
+  if (known instanceof Set) { for (const x of pairs) { if (known.has(x.from)) { known.delete(x.from); known.add(x.to); } } saveJson('known.json', [...known]); }
+  return [...map.entries()];
+}
+let renameMem = null;
+const renameStack = () => { if (!renameMem) { const l = loadJson('renames.json', []); renameMem = Array.isArray(l) ? l : []; } return renameMem.slice(); };
+const renameSave = st => { renameMem = st.slice(-5); saveJson('renames.json', renameMem); };
+async function renameDo(pairs) {
+  const done = [];
+  for (const x of pairs) {
+    try {
+      if (!fs.existsSync(x.from) || fs.existsSync(x.to)) continue;
+      await fsp.rename(x.from, x.to);
+      const subs = [];
+      for (const s of x.subs || []) { try { if (fs.existsSync(s.from) && !fs.existsSync(s.to)) { await fsp.rename(s.from, s.to); subs.push(s); } } catch (e) {} }
+      done.push({ from: x.from, to: x.to, subs });
+    } catch (e) { /* fichier verrouillé ou disparu : on passe */ }
+  }
+  return done;
+}
+
+ipcMain.handle('rename-plan', async () => { await scan(); return renamePlan().map(x => ({ id: x.id, name: x.name, newName: x.newName, folder: x.folder, subs: x.subs.length })); });
+ipcMain.handle('rename-apply', async (_e, ids) => {
+  const want = new Set(Array.isArray(ids) ? ids : []);
+  const done = await renameDo(renamePlan().filter(x => want.has(x.id)));
+  if (!done.length) return { n: 0, map: [] };
+  const map = migratePaths(done);
+  const st = renameStack(); st.push({ at: Date.now(), pairs: done }); renameSave(st);
+  await scan();
+  return { n: done.length, map };
+});
+ipcMain.handle('rename-last', () => { const l = renameStack().slice(-1)[0]; return l ? { at: l.at, n: l.pairs.length } : null; });
+ipcMain.handle('rename-undo', async () => {
+  const st = renameStack(), last = st.pop(); if (!last) return { n: 0, map: [] };
+  const back = last.pairs.map(x => ({ from: x.to, to: x.from, subs: (x.subs || []).map(s => ({ from: s.to, to: s.from })) }));
+  const done = await renameDo(back);
+  const map = done.length ? migratePaths(done) : [];
+  renameSave(st); await scan();
+  return { n: done.length, map };
+});
+ipcMain.handle('save-text', (_e, name, text) => {
+  const dir = path.join(app.getPath('documents'), 'Blush'); fs.mkdirSync(dir, { recursive: true });
+  const safe = String(name || 'Export').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Export';
+  let p = path.join(dir, safe + '.csv'), i = 1; while (fs.existsSync(p)) p = path.join(dir, safe + ' (' + (++i) + ').csv');
+  fs.writeFileSync(p, '﻿' + String(text || '')); return p;
+});
 ipcMain.handle('save-image', (_e, name, dataUrl) => {
   const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
   if (!m) throw new Error('image invalide');

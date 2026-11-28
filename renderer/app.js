@@ -295,7 +295,7 @@ function showCard(s) {
   return '<button class="card" data-show="' + esc(s.key) + '">' + art(fake, '<span class="hover-play">' + ICON.info + '</span>' + (rs ? '<span class="rs">★ ' + String(rs.avg).replace('.', ',') + '</span>' : ''), img) +
     '<p class="nm">' + esc(showTitle(s)) + '</p><p class="sm">' + esc(seasons + (seasons > 1 ? ' saisons' : ' saison') + ' · ' + s.eps.length + ' épisode' + (s.eps.length > 1 ? 's' : '')) + '</p></button>';
 }
-function anyCard(x) { return x.films ? sagaCard(x) : x.eps ? showCard(x) : card(x); }
+function anyCard(x) { return x.dirName ? dirCard(x) : x.films ? sagaCard(x) : x.eps ? showCard(x) : card(x); }
 function row(key, title, list, sub) {
   if (!list.length) return '';
   return '<section class="row" data-row="' + esc(key) + '"><div class="rh"><h2>' + esc(title) + '<span class="n">' + list.length + '</span></h2>' + (sub || '') + '<div class="nav"><button data-scroll="-1" aria-label="Précédent">' + ICON.left + '</button><button data-scroll="1" aria-label="Suivant">' + ICON.right + '</button></div></div><div class="track">' + list.map(anyCard).join('') + '</div></section>';
@@ -494,6 +494,7 @@ function renderHome() {
     row('newep', 'Nouveaux épisodes', newEps.slice(0, 16)) +
     row('shows', 'Séries', shows.slice().sort((a, b) => b.added - a.added)) +
     row('sagas', 'Sagas', sagas) +
+    row('dirs', 'Réalisateurs que tu regardes le plus', directorsRow()) +
     (D.smart || []).map(x => row('sm' + x.id, x.name, collapseSagas(movies.filter(f => filmMatch(f, x.f)).sort(SORTS[x.f.sort] || SORTS.added)).slice(0, 16), '<button class="btn sec sm" data-smapply="' + esc(x.id) + '">Tout voir</button>')).join('') +
     D.cols.map(c => row('c' + c.id, c.name, colItems(c))).join('') +
     genres.map(g => row('g' + g, g, collapseSagas(movies.filter(f => ((meta(f) || {}).genres || []).includes(g))))).join('') +
@@ -731,7 +732,7 @@ function openDetail(f) {
     (m && m.cast.length ? '<p class="cred">Avec : <b>' + people(m.cast) + '</b></p>' : '') +
     (!(pr && pr.audios.length > 1) && langs ? '<p class="cred">Audio : <b>' + esc(langs) + '</b></p>' : '') +
     (f.extSubs.length || (pr && pr.subs.some(s => s.text)) ? '<p class="cred">Sous-titres disponibles, à choisir pendant la lecture</p>' : '') +
-    '<p class="cred">Ajouté le ' + esc(fmtDate(f.added)) + (p ? ' · arrêté à ' + fmtTime(p.t) : '') + '</p>' +
+    '<p class="cred">Ajouté le ' + esc(fmtDate(f.added)) + (p ? ' · arrêté à ' + fmtTime(p.t) : '') + '</p>' + filmStat(f) +
     bkSheet(f) +
     privBlock(k) +
     reviewBlock(k, 'ce film') +
@@ -913,6 +914,7 @@ function trackStats() {
   const now = performance.now(), dt = (now - (P.tick || now)) / 1000; P.tick = now;
   if (!P.film || !playing() || dt <= 0 || dt > 3) return;
   const st = D.stats; st.time = (st.time || 0) + dt;
+  st.byFilm = st.byFilm || {}; st.byFilm[P.film.path] = (st.byFilm[P.film.path] || 0) + dt;
   const day = new Date().toISOString().slice(0, 10); st.days = st.days || {}; st.days[day] = (st.days[day] || 0) + dt;
   const gs = (P.film.ep ? (showMeta(P.film.ep.key) || {}).genres : (meta(P.film) || {}).genres) || [];
   st.genres = st.genres || {}; for (const g of gs) st.genres[g] = (st.genres[g] || 0) + dt;
@@ -2094,6 +2096,9 @@ $('#remSave').onclick = async () => {
   await desk.setRemote(true, tok, url);
   paintRemoteSet(await desk.settings());
 };
+$('#histImp').onclick = () => $('#histFile').click();
+$('#histFile').onchange = histRead;
+$('#histExp').onclick = histExport;
 function paintLan(on, url) {
   $('#lanTog').setAttribute('aria-checked', String(!!on));
   $('#lanTx').textContent = on ? 'Activé' : 'Désactivé';
@@ -2782,15 +2787,17 @@ function careHtml(disks) {
     '<h4>Par dossier</h4>' + fl.map(([k, o]) => '<div class="foldrow"><span>' + esc(k) + ' <em>' + o.n + '</em></span><div><i style="width:' + (o.size / fmax * 100) + '%"></i></div><b>' + gb(o.size) + '</b></div>').join('') +
     '<h4>Doublons et versions</h4>' + ((dupM.length || dupE.length) ? '<p class="meta">Garder la meilleure version libérerait environ <b>' + gb(saving) + '</b>. Blush ne supprime jamais rien : tu choisis dans le dossier.</p>' + dupM.map(m => '<div class="dupg"><b>' + esc(T(m)) + '</b><ul class="carelist">' + m.versions.map(ver).join('') + '</ul></div>').join('') + dupE.map(l => '<div class="dupg"><b>' + esc(nameOf(l[0])) + '</b><ul class="carelist">' + l.map(ver).join('') + '</ul></div>').join('') : '<p class="carok">Aucun doublon détecté</p>') +
     '<h4>Santé de la bibliothèque</h4><div class="scorerow"><p class="score">' + score + ' %</p><p class="meta">des films sont complets (fiche, affiche, analyse).</p></div>' +
-    det('Sans fiche TMDB', noMeta, 'Ouvre le film puis « Corriger le film » pour choisir la bonne fiche.') + det('Sans affiche', noPoster) + det('Sans sous-titres', noSubs, 'Ni fichier .srt à côté, ni piste intégrée.') + det('Lecture avec conversion', conv, 'Audio (AC3, DTS…) ou vidéo convertis à la volée : ça marche, mais consomme du processeur.') + det('Pas encore analysés', unprobed);
+    libTools() + det('Sans fiche TMDB', noMeta, 'Ouvre le film puis « Corriger le film » pour choisir la bonne fiche.') + det('Sans affiche', noPoster) + det('Sans sous-titres', noSubs, 'Ni fichier .srt à côté, ni piste intégrée.') + det('Lecture avec conversion', conv, 'Audio (AC3, DTS…) ou vidéo convertis à la volée : ça marche, mais consomme du processeur.') + det('Pas encore analysés', unprobed);
 }
 async function openCare() {
   closeAll(); $('#care').classList.add('on'); $('#careBody').innerHTML = '<p class="meta">Analyse…</p>';
   let disks = []; try { disks = await desk.diskInfo(); } catch (e) {}
   $('#careBody').innerHTML = careHtml(disks);
+  desk.renameLast().then(l => { const b = $('[data-lib="undoren"]'); if (b && l) { b.hidden = false; b.textContent = 'Annuler le dernier renommage (' + l.n + ' fichier' + (l.n > 1 ? 's' : '') + ')'; } }).catch(() => {});
 }
 $('#careOpen').onclick = () => { if (desk) openCare(); };
 $('#care').addEventListener('click', e => {
+  const lib = e.target.closest('[data-lib]'); if (lib) { libAction(lib); return; }
   const rv = e.target.closest('[data-carerev]'); if (rv) { desk.reveal(rv.dataset.carerev); return; }
   const op = e.target.closest('[data-careopen]'); if (op) { const f = films.find(x => x.id === op.dataset.careopen); if (f) { closeAll(); if (f.ep) openShow(f.ep.key); else openDetail(f); } }
 });
@@ -3257,5 +3264,168 @@ document.addEventListener('click', e => {
     dof.setAttribute('aria-pressed', String(!D.dirsOff[d])); dof.textContent = D.dirsOff[d] ? 'Masqué pour moi' : 'Visible pour moi'; render();
   }
 });
+// --- lot D : renommage propre, correction en lot, historique CSV, réalisateurs, stats par film
+const libTools = () => '<h4>Noms et fiches</h4><p class="meta">Blush peut renommer tes films d’après leur fiche TMDB (« Titre (Année).ext », sous-titres et affiche du même nom compris) et proposer une fiche aux films qu’il n’a pas reconnus. Rien ne change sur ton disque avant ta validation, et le renommage s’annule.</p>' +
+  '<div class="acts"><button class="btn sec" data-lib="rename">Renommer proprement mes fichiers</button><button class="btn sec" data-lib="batchfix">Corriger les films sans fiche</button><button class="btn sec" data-lib="undoren" hidden>Annuler le dernier renommage</button></div>';
+function remapDeep(v, map) {
+  if (typeof v === 'string') return map.has(v) ? map.get(v) : v;
+  if (Array.isArray(v)) return v.map(x => remapDeep(x, map));
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) o[map.has(k) ? map.get(k) : k] = remapDeep(x, map); return o; }
+  return v;
+}
+function remapD(pairs) {
+  if (!pairs || !pairs.length) return;
+  const map = new Map(pairs);
+  for (const k of Object.keys(D)) { D[k] = remapDeep(D[k], map); saveP(k); }
+}
+const careBack = '<button class="btn sec sm" data-lib="care">' + ICON.left + 'Retour</button>';
+async function libAction(el) {
+  const a = el.dataset.lib, body = $('#careBody');
+  if (a === 'care') return openCare();
+  if (a === 'rename') {
+    body.innerHTML = careBack + '<p class="meta">Analyse des noms…</p>';
+    let plan = []; try { plan = await desk.renamePlan(); } catch (e) { body.innerHTML = careBack + '<p class="meta">Analyse impossible : ' + esc(e.message) + '</p>'; return; }
+    body.innerHTML = careBack + '<h4>Renommer d’après les fiches TMDB</h4>' + (plan.length
+      ? '<p class="meta">' + plan.length + ' fichier' + (plan.length > 1 ? 's' : '') + ' à renommer. Décoche ceux que tu veux laisser tels quels. Ton historique, tes notes et tes listes suivent les films.</p>' +
+        '<div class="acts"><button class="btn pri" data-lib="renapply">Renommer <span id="renN">' + plan.length + '</span> fichier' + (plan.length > 1 ? 's' : '') + '</button></div>' +
+        '<ul class="carelist renlist">' + plan.map(x => '<li><label><input type="checkbox" data-renid="' + esc(x.id) + '" checked><span><s>' + esc(x.name) + '</s><b>' + esc(x.newName) + '</b>' + (x.subs ? '<em>+ ' + x.subs + ' fichier' + (x.subs > 1 ? 's' : '') + ' associé' + (x.subs > 1 ? 's' : '') + '</em>' : '') + '</span></label></li>').join('') + '</ul>'
+      : '<p class="meta">Tous les noms sont déjà propres, ou les films n’ont pas encore de fiche.</p>');
+    return;
+  }
+  if (a === 'renapply') {
+    const ids = $$('#careBody [data-renid]').filter(c => c.checked).map(c => c.dataset.renid);
+    if (!ids.length) { toast('Aucun fichier coché'); return; }
+    el.disabled = true; el.textContent = 'Renommage en cours…';
+    try { const r = await desk.renameApply(ids); remapD(r.map); sig = null; await scan(); toast(r.n + ' fichier' + (r.n > 1 ? 's' : '') + ' renommé' + (r.n > 1 ? 's' : '')); } catch (e) { toast('Renommage impossible : ' + e.message); }
+    return openCare();
+  }
+  if (a === 'undoren') {
+    el.disabled = true;
+    try { const r = await desk.renameUndo(); remapD(r.map); sig = null; await scan(); toast(r.n ? r.n + ' fichier' + (r.n > 1 ? 's' : '') + ' remis sous leur ancien nom' : 'Rien à annuler'); } catch (e) { toast('Annulation impossible : ' + e.message); }
+    return openCare();
+  }
+  if (a === 'batchfix') return careBatch();
+  if (a === 'batchapply') {
+    const rows = $$('#careBody [data-bfid]').filter(c => c.checked); if (!rows.length) { toast('Aucune proposition cochée'); return; }
+    el.disabled = true; let ok = 0;
+    for (let i = 0; i < rows.length; i++) {
+      el.textContent = 'Application ' + (i + 1) + ' / ' + rows.length + '…';
+      const f = films.find(x => x.id === rows[i].dataset.bfid); if (!f) continue;
+      const grp = films.filter(x => !x.ep && f.gk && x.gk === f.gk); if (!grp.some(x => x.id === f.id)) grp.push(f);
+      let got = false;
+      for (const g of grp) { try { metas[g.path] = await desk.tmdbSet(g.path, Number(rows[i].dataset.bftid)); got = true; } catch (e) {} }
+      if (got) ok++;
+    }
+    render(); toast(ok + ' fiche' + (ok > 1 ? 's' : '') + ' appliquée' + (ok > 1 ? 's' : ''));
+    return openCare();
+  }
+}
+document.addEventListener('change', e => { if (e.target.matches && e.target.matches('[data-renid]')) { const n = $$('#careBody [data-renid]').filter(c => c.checked).length, b = $('#renN'); if (b) b.textContent = n; } });
+async function careBatch() {
+  const body = $('#careBody'), list = movies.filter(f => !meta(f)).slice(0, 40);
+  if (!list.length) { body.innerHTML = careBack + '<h4>Corriger les films sans fiche</h4><p class="meta">Tous tes films ont une fiche.</p>'; return; }
+  body.innerHTML = careBack + '<h4>Corriger les films sans fiche</h4><p class="meta" id="bfProg">Recherche de ' + list.length + ' film' + (list.length > 1 ? 's' : '') + '…</p>';
+  const props = []; let fail = '', done = 0, next = 0;
+  const work = async () => {
+    while (next < list.length && !fail) {
+      const f = list[next++];
+      try {
+        const res = await desk.tmdbSearch(f.ptitle || nameOf(f));
+        const yr = String(f.pyear || '');
+        const hit = (yr && res.find(r => String(r.year) === yr)) || res[0];
+        if (hit) props.push({ f, hit, sure: !!(yr && String(hit.year) === yr) });
+      } catch (e) { fail = /no key/.test(e.message) ? 'Aucune clé TMDB n’est configurée.' : 'Recherche impossible (connexion ou clé TMDB).'; }
+      done++; const pg = $('#bfProg'); if (pg) pg.textContent = 'Recherche… ' + done + ' / ' + list.length;
+    }
+  };
+  await Promise.all([work(), work(), work()]);
+  if (!$('#bfProg')) return;
+  if (fail && !props.length) { body.innerHTML = careBack + '<h4>Corriger les films sans fiche</h4><p class="meta">' + esc(fail) + '</p>'; return; }
+  body.innerHTML = careBack + '<h4>Corriger les films sans fiche</h4>' + (props.length
+    ? '<p class="meta">Blush propose une fiche pour ' + props.length + ' film' + (props.length > 1 ? 's' : '') + ' sur ' + list.length + '. Les propositions dont l’année correspond sont cochées : vérifie, puis applique.</p><div class="acts"><button class="btn pri" data-lib="batchapply">Appliquer la sélection</button></div>' +
+      '<ul class="carelist renlist">' + props.map(x => '<li><label><input type="checkbox" data-bfid="' + esc(x.f.id) + '" data-bftid="' + x.hit.id + '"' + (x.sure ? ' checked' : '') + '><span>' + (x.hit.poster ? '<img class="bfimg" alt="" src="' + esc(x.hit.poster) + '">' : '') + '<s>' + esc(x.f.name) + '</s><b>' + esc(x.hit.title) + (x.hit.year ? ' (' + esc(x.hit.year) + ')' : '') + '</b><em>' + (x.sure ? 'année identique' : 'année différente ou inconnue : à vérifier') + '</em></span></label></li>').join('') + '</ul>'
+    : '<p class="meta">Aucune proposition trouvée pour ces films. Ouvre-les un par un et utilise « Corriger le film ».</p>') + (fail ? '<p class="meta">' + esc(fail) + '</p>' : '');
+}
+// historique : import et export CSV
+function parseCsv(txt) {
+  txt = String(txt || '').replace(/^﻿/, '');
+  const head = txt.split(/\r?\n/, 1)[0] || '', sep = head.includes(';') && !head.includes(',') ? ';' : ',';
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < txt.length; i++) {
+    const c = txt[i];
+    if (q) { if (c === '"') { if (txt[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === sep) { row.push(cur); cur = ''; }
+    else if (c === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+    else if (c !== '\r') cur += c;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+const csvCell = v => { const x = String(v == null ? '' : v); return /[",;\r\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+let HIST = null;
+async function histRead() {
+  const inp = $('#histFile'), file = inp.files && inp.files[0]; inp.value = ''; if (!file) return;
+  const out = $('#histOut');
+  let rows; try { rows = parseCsv(await file.text()); } catch (e) { out.innerHTML = '<p class="meta">Fichier illisible.</p>'; return; }
+  if (rows.length < 2) { out.innerHTML = '<p class="meta">Ce fichier est vide.</p>'; return; }
+  const h = rows[0].map(x => noAcc(x).trim()), col = (...names) => h.findIndex(x => names.includes(x));
+  const iName = col('name', 'title', 'titre', 'nom'), iYear = col('year', 'annee', 'release year'), iDate = col('watched date', 'date'), iRate = col('rating', 'note', 'rating10');
+  if (iName < 0) { out.innerHTML = '<p class="meta">Colonne « Name » ou « Title » introuvable. Utilise watched.csv, ratings.csv ou diary.csv de Letterboxd.</p>'; return; }
+  const cand = films.filter(f => !f.ep).map(f => { const m = meta(f) || {}; return { f, names: [...new Set([T(f), m.original, f.ptitle].filter(Boolean).map(noAcc))], year: Number(Y(f)) || 0 }; });
+  const found = [], miss = [];
+  for (const r of rows.slice(1)) {
+    const name = (r[iName] || '').trim(); if (!name) continue;
+    const yr = iYear >= 0 ? Number(r[iYear]) || 0 : 0, nn = noAcc(name);
+    const hit = cand.find(c => c.names.includes(nn) && (!yr || !c.year || Math.abs(c.year - yr) <= 1));
+    const d = iDate >= 0 ? Date.parse((r[iDate] || '').trim() + 'T12:00:00') : NaN, rt = iRate >= 0 ? parseFloat(String(r[iRate] || '').replace(',', '.')) : NaN;
+    if (hit) found.push({ f: hit.f, at: isNaN(d) ? Date.now() : d, rating: rt > 0 ? Math.min(5, Math.max(1, Math.round(rt))) : 0 }); else miss.push(name + (yr ? ' (' + yr + ')' : ''));
+  }
+  HIST = found;
+  const newly = found.filter(x => !D.watched[x.f.path]).length, rated = found.filter(x => x.rating && !D.ratings['f:' + x.f.path]).length;
+  out.innerHTML = '<p class="meta">' + (rows.length - 1) + ' ligne' + (rows.length > 2 ? 's' : '') + ' lues : <b>' + found.length + '</b> film' + (found.length > 1 ? 's' : '') + ' reconnu' + (found.length > 1 ? 's' : '') + ' dans ta bibliothèque (' + newly + ' à marquer comme vu' + (newly > 1 ? 's' : '') + ', ' + rated + ' note' + (rated > 1 ? 's' : '') + ' à ajouter), ' + miss.length + ' absent' + (miss.length > 1 ? 's' : '') + '.</p>' +
+    (found.length ? '<div class="acts"><button class="btn pri" id="histGo">Importer ' + found.length + ' film' + (found.length > 1 ? 's' : '') + '</button></div>' : '') +
+    (miss.length ? '<details><summary>Films absents de ta bibliothèque</summary><p class="meta">' + miss.slice(0, 40).map(esc).join(' · ') + (miss.length > 40 ? ' …' : '') + '</p></details>' : '');
+  const go = $('#histGo'); if (go) go.onclick = histApply;
+}
+function histApply() {
+  if (!HIST) return; let w = 0, r = 0;
+  for (const x of HIST) {
+    if (!D.watched[x.f.path]) { D.watched[x.f.path] = x.at; delete progress[x.f.id]; w++; }
+    if (x.rating && !D.ratings['f:' + x.f.path]) { D.ratings['f:' + x.f.path] = x.rating; r++; }
+  }
+  HIST = null; saveP('watched'); saveP('progress'); saveP('ratings'); render();
+  $('#histOut').innerHTML = '<p class="meta">Importé : ' + w + ' film' + (w > 1 ? 's' : '') + ' marqué' + (w > 1 ? 's' : '') + ' comme vu' + (w > 1 ? 's' : '') + ', ' + r + ' note' + (r > 1 ? 's' : '') + '.</p>';
+  toast('Historique importé');
+}
+async function histExport() {
+  const iso = ms => new Date(ms).toISOString().slice(0, 10);
+  const list = films.filter(f => !f.ep && (D.watched[f.path] || D.ratings['f:' + f.path] || ((D.stats.plays || {})[f.path])));
+  if (!list.length) { toast('Rien à exporter pour l’instant'); return; }
+  list.sort((a, b) => (D.watched[b.path] || D.seen[b.path] || 0) - (D.watched[a.path] || D.seen[a.path] || 0));
+  const lines = [['Date', 'Name', 'Year', 'Rating', 'Tags', 'Plays', 'Minutes watched'].join(',')].concat(list.map(f => [
+    D.watched[f.path] || D.seen[f.path] ? iso(D.watched[f.path] || D.seen[f.path]) : '', T(f), Y(f) || '', D.ratings['f:' + f.path] || '', ((D.tags || {})['f:' + f.path] || []).join(';'), (D.stats.plays || {})[f.path] || '', Math.round((((D.stats || {}).byFilm || {})[f.path] || 0) / 60) || ''
+  ].map(csvCell).join(',')));
+  const text = lines.join('\r\n') + '\r\n', name = 'Blush historique ' + (me ? me.name + ' ' : '') + iso(Date.now());
+  if (desk && desk.saveText) { try { await desk.saveText(name, text); toast('Export enregistré dans Documents > Blush'); } catch (e) { toast('Export impossible : ' + e.message); } }
+  else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv' })); a.download = name + '.csv'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Export téléchargé'); }
+}
+function directorsRow() {
+  const cnt = new Map();
+  for (const f of movies) {
+    if (!D.watched[f.path]) continue;
+    for (const n of ((meta(f) || {}).director || [])) { const o = cnt.get(n) || { n: 0, best: null }; o.n++; if (!o.best || ((meta(f) || {}).vote || 0) > ((meta(o.best) || {}).vote || 0)) o.best = f; cnt.set(n, o); }
+  }
+  return [...cnt.entries()].filter(([, o]) => o.n >= 2).sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0], 'fr')).slice(0, 12)
+    .map(([name, o]) => ({ dirName: name, seen: o.n, total: movies.filter(f => ((meta(f) || {}).director || []).includes(name)).length, film: o.best }));
+}
+function dirCard(x) {
+  return '<button class="card dirc" data-person="' + esc(x.dirName) + '">' + art(x.film) + '<p class="nm">' + esc(x.dirName) + '</p><p class="sm">' + x.seen + ' film' + (x.seen > 1 ? 's' : '') + ' vu' + (x.seen > 1 ? 's' : '') + ' sur ' + x.total + '</p></button>';
+}
+function filmStat(f) {
+  const pl = (D.stats.plays || {})[f.path] || 0, last = D.seen[f.path], t = ((D.stats.byFilm || {})[f.path] || 0);
+  if (!pl && !last) return '';
+  return '<p class="cred">' + [pl ? 'Lancé ' + pl + ' fois' : '', last ? 'dernière fois le ' + fmtDate(last) : '', t >= 60 ? fmtRun(Math.round(t / 60)) + ' réellement regardées' : ''].filter(Boolean).map(esc).join(' · ') + '</p>';
+}
 boot();
 })();

@@ -49,6 +49,7 @@ let secrets = {};
 try { secrets = require('./secrets.json'); } catch (e) {}
 let config = {};
 let probes = {};
+let levels = {}; // analyses : volume (LUFS) et bandes noires, par fichier
 let metas = {};
 
 const defaultDir = () => {
@@ -87,6 +88,56 @@ function run(bin, args, opts = {}) {
       resolve(stdout);
     });
   });
+}
+const runErr = (bin, args, timeout) => new Promise(resolve => execFile(bin, args, { maxBuffer: 128 * 1024 * 1024, windowsHide: true, timeout: timeout || 0 }, (err, so, se) => resolve(String(se || ''))));
+const levelJobs = new Map();
+async function levelKey(file) { const st = await fsp.stat(file); return { k: keyOf(file), sig: st.size + ':' + Math.round(st.mtimeMs) }; }
+// volume moyen du film (EBU R128) : analyse limitée à 40 min au milieu du film pour rester rapide
+async function loudness(file) {
+  const { k, sig } = await levelKey(file);
+  const c = levels[k];
+  if (c && c.sig === sig && typeof c.lufs === 'number') return { lufs: c.lufs };
+  if (levelJobs.has(k)) return { pending: true };
+  levelJobs.set(k, (async () => {
+    try {
+      const pr = await probe(file), dur = pr.duration || 0;
+      const args = ['-hide_banner', '-nostdin'];
+      if (dur > 2700) args.push('-ss', String(Math.round(dur * 0.1)), '-t', '2400');
+      args.push('-i', file, '-map', '0:a:0', '-vn', '-sn', '-af', 'ebur128', '-f', 'null', '-');
+      const err = await runErr(FFMPEG, args, 600000);
+      const m = [...err.matchAll(/I:\s+(-?\d+(?:\.\d+)?)\s+LUFS/g)].pop();
+      const lufs = m ? Number(m[1]) : null;
+      levels[k] = Object.assign(levels[k] && levels[k].sig === sig ? levels[k] : { sig }, { sig, lufs: typeof lufs === 'number' && isFinite(lufs) && lufs > -70 ? lufs : -99 });
+      saveJson('levels.json', levels);
+    } catch (e) { levels[k] = Object.assign({ sig }, levels[k], { sig, lufs: -99 }); }
+    levelJobs.delete(k);
+  })());
+  return { pending: true };
+}
+// zone utile de l'image quand le film a des bandes noires incrustées
+async function cropInfo(file) {
+  const { k, sig } = await levelKey(file);
+  const c = levels[k];
+  if (c && c.sig === sig && c.crop !== undefined) return { crop: c.crop };
+  const pr = await probe(file), dur = pr.duration || 0, W = pr.width, H = pr.height;
+  let box = null;
+  if (W && H && dur > 60) {
+    for (const f of [0.15, 0.4, 0.65]) {
+      const err = await runErr(FFMPEG, ['-hide_banner', '-nostdin', '-ss', String(Math.round(dur * f)), '-i', file, '-t', '3', '-map', '0:v:0', '-vf', 'cropdetect=limit=24:round=2:reset=0', '-an', '-sn', '-f', 'null', '-'], 60000);
+      const m = [...err.matchAll(/crop=(\d+):(\d+):(\d+):(\d+)/g)].pop();
+      if (!m) continue;
+      const [w, h, x, y] = m.slice(1).map(Number);
+      box = box ? { x1: Math.min(box.x1, x), y1: Math.min(box.y1, y), x2: Math.max(box.x2, x + w), y2: Math.max(box.y2, y + h) } : { x1: x, y1: y, x2: x + w, y2: y + h };
+    }
+  }
+  let crop = null;
+  if (box && W && H) {
+    const w = box.x2 - box.x1, h = box.y2 - box.y1;
+    if (w > 0 && h > 0 && (W - w > 16 || H - h > 16)) crop = { W, H, w, h, x: box.x1, y: box.y1 };
+  }
+  levels[k] = Object.assign({ sig }, levels[k] && levels[k].sig === sig ? levels[k] : {}, { sig, crop });
+  saveJson('levels.json', levels);
+  return { crop };
 }
 async function probe(file) {
   const st = await fsp.stat(file);
@@ -945,6 +996,8 @@ const API = {
   async osSearch(p, lang) { return osSearch(p, lang); },
   async osDownload(p, id, lang) { return osDownload(p, id, lang); },
   async sprite(p) { return sprite(p); },
+  async loudness(p) { if (!allowed(p)) throw new Error('forbidden'); return loudness(p); },
+  async cropInfo(p) { if (!allowed(p)) throw new Error('forbidden'); return cropInfo(p); },
   async accent(p) { if (!allowed(p)) throw new Error('forbidden'); return accentOf(p); },
   async hubSend(type, data, cid) { if (!['party', 'remote', 'status', 'hello'].includes(type)) throw new Error('bad'); hubBroadcast(type, data || {}, cid || 'web'); return true; },
   async releaseNotes() {
@@ -1354,7 +1407,7 @@ function lanHandler(req, res) {
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
       const args = q.get('args') ? JSON.parse(q.get('args')) : [];
-      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'accent', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer', 'requestList', 'requestAdd', 'requestSet', 'requestDelete', 'requestAck', 'tmdbSearch', 'subSearch', 'journalPlay', 'guestJoin'];
+      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'loudness', 'cropInfo', 'accent', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer', 'requestList', 'requestAdd', 'requestSet', 'requestDelete', 'requestAck', 'tmdbSearch', 'subSearch', 'journalPlay', 'guestJoin'];
       if (!open.includes(name)) return sendJson(res, 403, { error: 'forbidden' });
       if (name === 'stopStreams') return sendJson(res, 200, true);
       try { ctx = cctx; const pr = API[name](...args); ctx = null; sendJson(res, 200, await pr); } catch (e) { ctx = null; sendJson(res, 500, { error: e.message }); }
@@ -1480,6 +1533,7 @@ app.on('before-quit', () => { app.isQuitting = true; });
 app.whenReady().then(async () => {
   config = loadJson('config.json', {});
   probes = loadJson('probes.json', {});
+  levels = loadJson('levels.json', {});
   metas = loadJson('metas.json', {});
   accents = loadJson('accents.json', {});
   currentDirs = getDirs().slice();

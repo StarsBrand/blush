@@ -52,6 +52,8 @@ contextBridge.exposeInMainWorld('blush', {
   osSearch: (p, l) => call('osSearch', p, l),
   osDownload: (p, id, l) => call('osDownload', p, id, l),
   sprite: p => call('sprite', p),
+  loudness: p => call('loudness', p),
+  cropInfo: p => call('cropInfo', p),
   accent: p => call('accent', p),
   setLight: on => ipcRenderer.invoke('set-light', !!on),
   openBackups: () => ipcRenderer.invoke('open-backups'),

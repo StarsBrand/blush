@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "3.8.0",
+  "version": "3.9.0",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {
@@ -64,5 +64,5 @@
     "multicast-dns": "^7.2.5",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Blush 3.8.0 : les sagas. Les films d’une même saga (Hunger Games, Harry Potter…) sont regroupés en une seule tuile dans Films et sur l’accueil, avec une rangée Sagas. Un clic ouvre la page de la saga : films numérotés dans l’ordre de sortie, durée totale et bouton pour lancer ou continuer. La détection se base sur la fiche TMDB, et sur le début du titre pour les films sans fiche. Un réglage dans Affichage permet de revenir à la liste complète."
+  "releaseNotes": "Blush 3.9.0 : le lecteur gagne un panneau « Image et son ». Égaliseur (graves, voix, aigus), volume constant entre films (analyse automatique du film), choix de la sortie audio, zoom pour supprimer les bandes noires (normal, demi, remplir, mémorisé par film), contraste et saturation par film. Les touches média du clavier et l’overlay Windows (lecture, pause, suivant) contrôlent maintenant Blush."
 }

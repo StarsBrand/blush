@@ -351,10 +351,10 @@ main{padding:8px 0 56px}
 .seg button{width:auto!important;padding:6px 12px!important;border:1px solid var(--line)!important;border-radius:16px!important;font-size:14px!important}
 .seg button[aria-pressed=true]{background:var(--pink)!important;color:#1a0610!important;border-color:var(--pink)!important;font-weight:600}
 .seg button::before{display:none}
-#pOpts input[type=range]{width:100%;accent-color:var(--pink)}
-#pOpts .toggle-row{margin:12px 0}
-#pOpts .switch{width:46px;height:26px;padding:0!important;border-radius:13px!important}
-#pOpts .switch i{width:20px;height:20px}#pOpts .switch[aria-checked=true] i{left:23px}
+#pOpts input[type=range],#pTune input[type=range]{width:100%;accent-color:var(--pink)}
+#pOpts .toggle-row,#pTune .toggle-row{margin:12px 0}
+#pOpts .switch,#pTune .switch{width:46px;height:26px;flex:none;padding:0!important;border-radius:13px!important}
+#pOpts .switch i,#pTune .switch i{width:20px;height:20px}#pOpts .switch[aria-checked=true] i,#pTune .switch[aria-checked=true] i{left:23px}
 #pOpts .btn{width:auto;padding:0 18px}
 .osbtn{color:var(--soft)!important;margin-top:6px}
 .party-badge{margin-left:auto;background:var(--pink);color:#1a0610;font-weight:700;font-size:13px;padding:5px 12px;border-radius:14px}
@@ -558,8 +558,8 @@ body.miniplay #rows,body.miniplay main{padding-bottom:230px}
 #pMarks .pickrow button{width:auto;flex:none;padding:0 18px;text-align:center;background:var(--pink);color:#1a0610;border-radius:10px;font-weight:600}
 #pMarks .pickrow input{min-width:0}
 .player.brk .pbig{display:none}
-#pOpts .switch{background:#ffffff33}
-#pOpts .switch[aria-checked=true]{background:var(--pink)}
+#pOpts .switch,#pTune .switch{background:#ffffff33}
+#pOpts .switch[aria-checked=true],#pTune .switch[aria-checked=true]{background:var(--pink)}
 
 /* lot 4a */
 .priv{margin:18px 0 0}
@@ -719,3 +719,9 @@ body.gp .card:focus{transform:scale(1.04)}
 .sagagrid{counter-reset:sg}
 .sagagrid .card{counter-increment:sg;position:relative}
 .sagagrid .card::before{content:counter(sg);position:absolute;z-index:3;top:-8px;left:-8px;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--pink);color:#1a0610;font:700 14px Sora,sans-serif;box-shadow:0 4px 10px -2px #0008}
+
+/* image et son */
+.eqrow{display:grid;grid-template-columns:54px 1fr;align-items:center;gap:8px;margin:4px 0}
+.eqrow span{font-size:14px;color:#e5d7de}
+#pTune select{width:100%;margin-top:2px}
+#pTune .toggle-row span b{color:var(--mute);font-weight:400;font-size:13px}

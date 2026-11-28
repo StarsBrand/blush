@@ -19,7 +19,7 @@ const api = desk || (isWeb ? {
   keyframe: (p, t) => call('keyframe', p, t), subs: (p, s) => call('subs', p, s), stopStreams: async () => true, on() {},
   stateGet: () => call('stateGet'), unlockProfile: (id, pw) => call('unlockProfile', id, pw), profileData: (id, t) => call('profileData', id, t),
   profileSave: (p, t, pw) => call('profileSave', p, t, pw), profileDelete: (id, t) => call('profileDelete', id, t),
-  statePatch: (id, t, k, v) => call('statePatch', id, t, k, v), nowPlaying: () => call('nowPlaying'), reviews: k => call('reviews', k), ratingStats: () => call('ratingStats'), groupSave: (t, g) => call('groupSave', t, g), groupDelete: (t, id) => call('groupDelete', t, id), profileMove: (t, p, g) => call('profileMove', t, p, g), adminClearPassword: (t, p) => call('adminClearPassword', t, p), adminTransfer: (t, p) => call('adminTransfer', t, p), sprite: p => call('sprite', p), accent: p => call('accent', p),
+  statePatch: (id, t, k, v) => call('statePatch', id, t, k, v), nowPlaying: () => call('nowPlaying'), reviews: k => call('reviews', k), ratingStats: () => call('ratingStats'), groupSave: (t, g) => call('groupSave', t, g), groupDelete: (t, id) => call('groupDelete', t, id), profileMove: (t, p, g) => call('profileMove', t, p, g), adminClearPassword: (t, p) => call('adminClearPassword', t, p), adminTransfer: (t, p) => call('adminTransfer', t, p), sprite: p => call('sprite', p), loudness: p => call('loudness', p), cropInfo: p => call('cropInfo', p), accent: p => call('accent', p),
   journalPlay: (i, t, title) => call('journalPlay', i, t, title), guestJoin: c => call('guestJoin', c), tmdbSearch: q => call('tmdbSearch', q), subSearch: q => call('subSearch', q), requestList: (i, t) => call('requestList', i, t), requestAdd: (i, t, it) => call('requestAdd', i, t, it), requestSet: (i, t, r, st) => call('requestSet', i, t, r, st), requestDelete: (i, t, r) => call('requestDelete', i, t, r), requestAck: (i, t) => call('requestAck', i, t),
   hubSend: (t, d) => call('hubSend', t, d, CID)
 } : null);
@@ -920,6 +920,7 @@ async function openPlayer(f, fromStart, opts = {}) {
   stopTrailer();
   miniOff(); endBreak(false); queueDrop(f); warmStop();
   P.film = f; P.forceStream = false; P.enc = false; P.cues = []; P.subKey = 'off'; P.sprite = null; P.skipped = {}; P.ab = { a: null, b: null }; P.pre = null;
+  P.v.style.transform = ''; P.norm = null; P.crop = null;
   tint(P.el, f); applyAmb();
   D.seen[f.path] = Date.now(); saveP('seen');
   D.stats.plays = D.stats.plays || {}; D.stats.plays[f.path] = (D.stats.plays[f.path] || 0) + 1;
@@ -941,7 +942,7 @@ async function openPlayer(f, fromStart, opts = {}) {
   if (start && opts.at == null) toast('Reprise à ' + fmtTime(start));
   drawMarks();
   autoSubs();
-  applyLook();
+  applyLook(); ensureCrop(); normLoad(); mediaSess(); if (store.get('sink', '')) applySink();
   if (keepCast) startCast(keepCast, start); else load(start);
   loop();
   if (api.sprite) api.sprite(f.path).then(s => { if (P.film === f) P.sprite = s; }).catch(() => {});
@@ -1009,6 +1010,7 @@ async function load(t) {
 }
 function closePlayer() {
   if (!P.film && P.el.hidden) return;
+  msClear();
   saveProgress(true);
   if (me) saveP('stats');
   if (P.cast) { desk.cast('stop'); P.cast = null; $('#castOv').hidden = true; P.el.classList.remove('casting'); $('#pCast').classList.remove('on'); }
@@ -1244,7 +1246,7 @@ const POS = [['Bas', 'Bas'], ['Remonté', 'Remonté'], ['Haut', 'Haut']];
 const COLS = [['Blanc', '#fff'], ['Jaune', '#ffe14d'], ['Rose', 'var(--soft)']];
 function applyLook() {
   const sp = store.get('speed', 1);
-  P.v.playbackRate = sp; P.v.style.filter = 'brightness(' + store.get('bright', 1) + ')';
+  P.v.playbackRate = sp; P.v.style.filter = 'brightness(' + store.get('bright', 1) + ') contrast(' + fpv(P.film, 'con', 1) + ') saturate(' + fpv(P.film, 'sat', 1) + ')'; applyZoom();
   const s = $('#subs');
   s.style.setProperty('--ss', (SIZES.find(x => x[0] === store.get('subSize', 'M')) || SIZES[1])[1]);
   s.style.setProperty('--sbg', (BGS.find(x => x[0] === store.get('subBg', 'Léger')) || BGS[1])[1]);
@@ -1303,6 +1305,107 @@ $('#pOpts').addEventListener('click', e => {
   buildOpts();
 });
 $('#oBright').oninput = e => { store.set('bright', Number(e.target.value)); applyLook(); };
+// --- image et son : égaliseur, volume constant, sortie audio, zoom, contraste, saturation
+const fpv = (f, k, d) => { const v = f && (D.filmPrefs[f.path] || {})[k]; return v == null ? d : v; };
+const setFp = (f, k, v) => { D.filmPrefs[f.path] = Object.assign(D.filmPrefs[f.path] || {}, { [k]: v }); };
+const eqVals = () => { const a = store.get('eq', [0, 0, 0]); return Array.isArray(a) && a.length === 3 ? a.map(Number) : [0, 0, 0]; };
+const eqOn = () => eqVals().some(x => x !== 0);
+const audioWanted = () => !!(store.get('dialog', false) || store.get('night', false) || eqOn() || store.get('norm', false));
+const normGain = () => { const nm = P.norm; if (!store.get('norm', false) || !nm || !P.film || nm.path !== P.film.path || nm.lufs < -90) return 1; return Math.max(0.3, Math.min(4, Math.pow(10, (-20 - nm.lufs) / 20))); };
+async function normLoad() {
+  const f = P.film;
+  if (!store.get('norm', false) || !f || P.cast || !api.loudness || (P.norm && P.norm.path === f.path)) return;
+  for (let i = 0; i < 80 && P.film === f && store.get('norm', false); i++) {
+    let r; try { r = await api.loudness(f.path); } catch (e) { return; }
+    if (r && typeof r.lufs === 'number') { P.norm = { path: f.path, lufs: r.lufs }; dialogBoost(); if (!$('#pTune').hidden) buildTune(); return; }
+    await new Promise(res => setTimeout(res, 3000));
+  }
+}
+async function applySink() {
+  const id = store.get('sink', '');
+  try { if (AC && AC.setSinkId) await AC.setSinkId(id); else if (P.v.setSinkId) await P.v.setSinkId(id); }
+  catch (e) { store.set('sink', ''); toast('Cette sortie audio n’est pas disponible'); }
+}
+async function refreshSinks() {
+  const ok = 'setSinkId' in HTMLMediaElement.prototype && navigator.mediaDevices && navigator.mediaDevices.enumerateDevices;
+  $('#sinkLbl').hidden = $('#oSink').hidden = !ok;
+  if (!ok) return;
+  let outs = []; try { outs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audiooutput' && d.deviceId !== 'default' && d.deviceId !== 'communications'); } catch (e) {}
+  const cur = store.get('sink', '');
+  $('#oSink').innerHTML = '<option value="">Par défaut</option>' + outs.map((d, i) => '<option value="' + esc(d.deviceId) + '"' + (d.deviceId === cur ? ' selected' : '') + '>' + esc(d.label || 'Sortie ' + (i + 1)) + '</option>').join('');
+}
+function applyZoom() {
+  const v = P.v, f = P.film, mode = fpv(f, 'zoom', 'n');
+  if (!f || mode === 'n' || !v.videoWidth || !v.clientWidth) { v.style.transform = ''; return; }
+  const W = v.clientWidth, H = v.clientHeight, Vw = v.videoWidth, Vh = v.videoHeight, sc = Math.min(W / Vw, H / Vh), vw = Vw * sc, vh = Vh * sc;
+  const c = P.crop && P.crop.path === f.path ? P.crop.crop : null;
+  let cw = vw, ch = vh, ox = 0, oy = 0;
+  if (c) { cw = vw * c.w / c.W; ch = vh * c.h / c.H; ox = vw * ((c.x + c.w / 2) / c.W - 0.5); oy = vh * ((c.y + c.h / 2) / c.H - 0.5); }
+  const zf = Math.max(W / cw, H / ch), z = Math.max(1, Math.min(3, mode === 'f' ? zf : 1 + (zf - 1) / 2));
+  v.style.transform = 'translate(' + (-ox * z).toFixed(1) + 'px,' + (-oy * z).toFixed(1) + 'px) scale(' + z.toFixed(4) + ')';
+}
+function ensureCrop() {
+  const f = P.film;
+  if (!f || P.cast || !api.cropInfo || fpv(f, 'zoom', 'n') === 'n' || (P.crop && P.crop.path === f.path)) return;
+  P.crop = { path: f.path, crop: null };
+  api.cropInfo(f.path).then(r => { if (P.film === f) { P.crop = { path: f.path, crop: (r && r.crop) || null }; applyZoom(); if (!$('#pTune').hidden) buildTune(); } }).catch(() => {});
+}
+P.v.addEventListener('loadedmetadata', applyZoom); P.v.addEventListener('resize', applyZoom); window.addEventListener('resize', applyZoom);
+function buildTune() {
+  const eq = eqVals(), f = P.film;
+  $('#eqL').value = eq[0]; $('#eqM').value = eq[1]; $('#eqH').value = eq[2];
+  $('#eqTx').textContent = eqOn() ? eq.map(x => (x > 0 ? '+' : '') + x).join(' / ') + ' dB' : 'à plat';
+  $('#oNorm').setAttribute('aria-checked', String(!!store.get('norm', false)));
+  const nm = P.norm && f && P.norm.path === f.path ? P.norm : null, g = normGain();
+  $('#normTx').textContent = !store.get('norm', false) ? '' : nm ? (nm.lufs < -90 ? '(analyse impossible)' : '(' + (g >= 1 ? '+' : '') + (20 * Math.log10(g)).toFixed(1).replace('.', ',') + ' dB)') : '(analyse en cours…)';
+  const z = fpv(f, 'zoom', 'n');
+  $('#oZoom').innerHTML = [['n', 'Normal'], ['h', 'Demi'], ['f', 'Remplir']].map(([v, t]) => '<button data-zoom="' + v + '" aria-pressed="' + (z === v) + '">' + t + '</button>').join('');
+  $('#zoomTx').textContent = z !== 'n' && P.crop && P.crop.crop ? '(bandes noires détectées)' : '';
+  $('#oCon').value = fpv(f, 'con', 1); $('#oSat').value = fpv(f, 'sat', 1);
+  refreshSinks();
+}
+$('#pTuneBtn').onclick = () => { buildTune(); togglePanel('#pTune'); };
+['eqL', 'eqM', 'eqH'].forEach((id, i) => { $('#' + id).oninput = e => { const a = eqVals().slice(); a[i] = Number(e.target.value); store.set('eq', a); dialogBoost(); const q = eqVals(); $('#eqTx').textContent = eqOn() ? q.map(x => (x > 0 ? '+' : '') + x).join(' / ') + ' dB' : 'à plat'; }; });
+$('#pTune').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !P.film) return;
+  if (b.id === 'eqReset') { store.set('eq', [0, 0, 0]); dialogBoost(); }
+  else if (b.id === 'oNorm') { store.set('norm', !store.get('norm', false)); dialogBoost(); normLoad(); }
+  else if (b.dataset.zoom) { filmPref(P.film, 'zoom', b.dataset.zoom); ensureCrop(); applyZoom(); }
+  else if (b.id === 'imgReset') { setFp(P.film, 'con', 1); setFp(P.film, 'sat', 1); saveP('filmPrefs'); applyLook(); }
+  buildTune();
+});
+$('#oCon').oninput = e => { if (!P.film) return; setFp(P.film, 'con', Number(e.target.value)); applyLook(); };
+$('#oSat').oninput = e => { if (!P.film) return; setFp(P.film, 'sat', Number(e.target.value)); applyLook(); };
+$('#oCon').onchange = $('#oSat').onchange = () => saveP('filmPrefs');
+$('#oSink').onchange = e => { store.set('sink', e.target.value); applySink(); };
+if (navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', () => { if (!$('#pTune').hidden) refreshSinks(); });
+// --- touches média et overlay du système (Media Session)
+const msH = (a, fn) => { try { navigator.mediaSession.setActionHandler(a, fn); } catch (e) {} };
+function mediaSess() {
+  if (!('mediaSession' in navigator) || !P.film) return;
+  const f = P.film, img = cardImg(f);
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: T(f) + (f.ep ? ' ' + epCode(f) : ''), artist: f.ep ? epTitle(f) : [Y(f)].filter(Boolean).join(' · '), album: 'Blush', artwork: img ? [{ src: new URL(img, location.href).href, sizes: '640x360' }] : [] });
+  } catch (e) {}
+  msH('nexttrack', nextPlay(f) ? () => { if (P.film && nextPlay(P.film)) $('#pNextEp').click(); } : null);
+}
+function msClear() { if (!('mediaSession' in navigator)) return; try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch (e) {} }
+if ('mediaSession' in navigator) {
+  msH('play', () => { if (P.film && !playing()) toggle(); });
+  msH('pause', () => { if (P.film && playing()) toggle(); });
+  msH('stop', () => { if (P.film) closePlayer(); });
+  msH('seekbackward', () => { if (P.film) $('#pBk').click(); });
+  msH('seekforward', () => { if (P.film) $('#pFw').click(); });
+  msH('seekto', d => { if (P.film && d && d.seekTime != null) seekTo(d.seekTime); });
+  msH('previoustrack', () => { if (P.film) seekTo(0); });
+  let msT = 0;
+  const msState = () => { try { navigator.mediaSession.playbackState = P.film ? (playing() ? 'playing' : 'paused') : 'none'; } catch (e) {} };
+  P.v.addEventListener('play', msState); P.v.addEventListener('pause', msState);
+  P.v.addEventListener('timeupdate', () => {
+    if (!P.film || P.cast || !P.dur || Date.now() - msT < 1000) return; msT = Date.now();
+    try { navigator.mediaSession.setPositionState({ duration: P.dur, position: Math.max(0, Math.min(cur(), P.dur)), playbackRate: P.v.playbackRate || 1 }); } catch (e) {}
+  });
+}
 // --- sleep timer (10)
 function setSleep(v) {
   clearTimeout(P.sleepT); P.sleepEnd = 0;
@@ -1315,28 +1418,34 @@ function setSleep(v) {
 // --- dialogue boost and night mode through Web Audio (9)
 let AC = null, nodes = null;
 function dialogBoost() {
-  const dia = !!store.get('dialog', false), night = !!store.get('night', false), on = dia || night;
+  const dia = !!store.get('dialog', false), night = !!store.get('night', false), on = audioWanted();
   try {
     if (!AC) {
       if (!on) return;
       AC = new AudioContext();
       const src = AC.createMediaElementSource(P.v);
-      const low = AC.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 160;
-      const mid = AC.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = 2600; mid.Q.value = 0.9;
+      const flt = (type, f, q) => { const b = AC.createBiquadFilter(); b.type = type; b.frequency.value = f; if (q) b.Q.value = q; return b; };
+      const low = flt('lowshelf', 160), mid = flt('peaking', 2600, 0.9);
+      const eqL = flt('lowshelf', 120), eqM = flt('peaking', 2400, 1), eqH = flt('highshelf', 8000);
       const comp = AC.createDynamicsCompressor(); comp.attack.value = 0.01; comp.release.value = 0.25;
       const gain = AC.createGain();
       const lim = AC.createDynamicsCompressor(); lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
-      nodes = { src, low, mid, comp, gain, lim };
+      nodes = { src, low, mid, eqL, eqM, eqH, comp, gain, lim };
+      applySink();
     }
-    const n = nodes;
+    const n = nodes, eq = eqVals();
+    n.eqL.gain.value = eq[0]; n.eqM.gain.value = eq[1]; n.eqH.gain.value = eq[2];
     n.low.gain.value = night ? -8 : dia ? -5 : 0;
     n.mid.gain.value = dia ? 6 : 0;
-    n.comp.threshold.value = night ? -34 : -26; n.comp.ratio.value = night ? 4 : 4; n.comp.knee.value = night ? 20 : 30;
-    n.gain.gain.value = (night ? 2.6 : 1) * (dia ? 1.35 : 1);
-    const all = [n.src, n.low, n.mid, n.comp, n.gain, n.lim];
-    all.forEach(x => { try { x.disconnect(); } catch (e) {} });
-    if (on) { n.src.connect(n.low); n.low.connect(n.mid); n.mid.connect(n.comp); n.comp.connect(n.gain); n.gain.connect(n.lim); n.lim.connect(AC.destination); }
-    else n.src.connect(AC.destination);
+    n.comp.threshold.value = night ? -34 : -26; n.comp.ratio.value = 4; n.comp.knee.value = night ? 20 : 30;
+    n.gain.gain.value = (night ? 2.6 : 1) * (dia ? 1.35 : 1) * normGain();
+    Object.values(n).forEach(x => { try { x.disconnect(); } catch (e) {} });
+    if (on) {
+      let c = n.src; const link = x => { c.connect(x); c = x; };
+      [n.eqL, n.eqM, n.eqH].forEach(link);
+      if (dia || night) [n.low, n.mid, n.comp].forEach(link);
+      link(n.gain); link(n.lim); c.connect(AC.destination);
+    } else n.src.connect(AC.destination);
     if (AC.state === 'suspended') AC.resume();
   } catch (e) { toast('Réglage du son indisponible ici'); }
 }
@@ -1354,7 +1463,7 @@ P.v.addEventListener('waiting', () => {
   }
 });
 P.v.addEventListener('canplay', () => { $('#spin').hidden = true; });
-P.v.addEventListener('play', () => { if (P.brkEnd) endBreak(false); if (store.get('dialog', false) || store.get('night', false)) dialogBoost(); partyPush(); sendStatus(); });
+P.v.addEventListener('play', () => { if (P.brkEnd) endBreak(false); if (audioWanted()) dialogBoost(); partyPush(); sendStatus(); });
 P.v.addEventListener('pause', () => { partyPush(); sendStatus(); });
 ['play', 'pause', 'volumechange'].forEach(ev => P.v.addEventListener(ev, () => { paintButtons(); wake(); }));
 P.v.addEventListener('volumechange', () => { store.set('volume', P.v.volume); store.set('muted', P.v.muted); });

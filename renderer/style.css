@@ -847,7 +847,13 @@ body.touch .nav{display:none}
 body.touch .card:hover .art{transform:none}
 body.touch .pb:hover{background:none}
 @media(max-width:760px){
-  html,body{overflow-x:hidden;max-width:100%}
+  html{overflow-x:clip}
+  /* écran fixe : pas de zoom au pincement ou au double appui, pas de glissement latéral ni d'effet élastique */
+  html,body{touch-action:pan-x pan-y;overscroll-behavior:none}
+  body{height:auto;min-height:100%} /* sinon la barre du haut ne reste collée que sur le premier écran */
+  .track,.tabs{touch-action:pan-x pan-y;overscroll-behavior-x:contain}
+  .player{touch-action:none;overscroll-behavior:none}
+  .player .pmenu,.ov .sheet,.ov .set{touch-action:pan-y}
   body{padding-bottom:calc(62px + env(safe-area-inset-bottom))}
   body.playing{padding-bottom:0}
   input,select,textarea,.field{font-size:16px!important}

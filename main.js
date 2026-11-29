@@ -1743,7 +1743,14 @@ function lanHandler(req, res) {
     let rel = u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname.slice(1));
     const file = path.join(__dirname, 'renderer', rel);
     if (!file.startsWith(path.join(__dirname, 'renderer')) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).slice(1)] || 'application/octet-stream' });
+    // Pas de cache : sinon Cloudflare et le navigateur gardent l'ancienne interface plusieurs heures après une mise à jour
+    const head = { 'Content-Type': MIME[path.extname(file).slice(1)] || 'application/octet-stream', 'Cache-Control': 'no-cache, no-store, must-revalidate' };
+    if (rel === 'index.html') {
+      const v = encodeURIComponent(app.getVersion());
+      const html = fs.readFileSync(file, 'utf8').replace(/(href|src)="(style\.css|app\.js|vendor\/[^"]+\.js)"/g, (m, k, f) => `${k}="${f}?v=${v}"`);
+      res.writeHead(200, head); return res.end(html);
+    }
+    res.writeHead(200, head);
     fs.createReadStream(file).pipe(res);
   })().catch(e => { try { sendJson(res, 500, { error: e.message }); } catch (x) {} });
 }

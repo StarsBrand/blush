@@ -185,6 +185,7 @@ async function keyframeBefore(file, t) {
 // ---------- media serving (shared by the app protocol and the LAN server) ----------
 const liveProcs = new Set();
 function killStreams() { for (const p of liveProcs) { try { p.kill('SIGKILL'); } catch (e) {} } liveProcs.clear(); }
+function killAll() { killStreams(); try { hlsCleanAll(); } catch (e) {} }
 
 function serveFile(file, range, dl) {
   const st = fs.statSync(file);
@@ -230,6 +231,88 @@ function serveStream(file, q) {
   proc.stdout.on('error', () => {});
   proc.stdout.on('close', () => { try { proc.kill('SIGKILL'); } catch (e) {} });
   return { status: 200, headers: { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'none', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*', 'transferMode.dlna.org': 'Streaming', 'contentFeatures.dlna.org': 'DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000' }, body: proc.stdout, proc };
+}
+
+// ---------- HLS (iPhone, iPad, Safari) : découpe à la demande en segments de 6 s ----------
+// Safari refuse le MP4 fragmenté envoyé en continu : on lui sert une liste de lecture complète et on encode les segments autour de la position demandée.
+const HLS_SEG = 6, HLS_AHEAD = 20, HLS_KEEP = 20;
+const HLS_ROOT = path.join(os.tmpdir(), 'blush-hls');
+const hlsSessions = new Map();
+function hlsRm(dir) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {} }
+function hlsStop(se) { if (se.proc) { try { se.proc.kill('SIGKILL'); } catch (e) {} se.proc = null; } }
+function hlsDrop(key) { const se = hlsSessions.get(key); if (!se) return; hlsStop(se); hlsSessions.delete(key); hlsRm(se.dir); }
+function hlsCleanAll() { for (const k of [...hlsSessions.keys()]) hlsDrop(k); hlsRm(HLS_ROOT); }
+setInterval(() => { const now = Date.now(); for (const [k, se] of hlsSessions) { if (now - se.used > 90000) hlsStop(se); if (now - se.used > 600000) hlsDrop(k); } }, 30000).unref();
+function hlsParams(q) {
+  const a = Math.max(0, parseInt(q.get('a'), 10) || 0);
+  const qh = [1080, 720, 480, 360].includes(parseInt(q.get('q'), 10)) ? parseInt(q.get('q'), 10) : 0;
+  const ad = Math.max(-5000, Math.min(5000, parseInt(q.get('ad'), 10) || 0));
+  const sid = String(q.get('s') || 'x').replace(/[^a-zA-Z0-9]/g, '').slice(0, 24) || 'x';
+  return { a, qh, ad, sid };
+}
+async function hlsPlaylist(file, q) {
+  const { a, qh, ad, sid } = hlsParams(q);
+  const pr = await probe(file), dur = pr.duration || 0;
+  if (!dur) return { status: 404, headers: {}, body: null };
+  const n = Math.max(1, Math.ceil(dur / HLS_SEG - 0.001));
+  const qs = `p=${encodeURIComponent(file)}&a=${a}${qh ? '&q=' + qh : ''}${ad ? '&ad=' + ad : ''}&s=${sid}`;
+  const L = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:' + HLS_SEG, '#EXT-X-MEDIA-SEQUENCE:0', '#EXT-X-PLAYLIST-TYPE:VOD', '#EXT-X-INDEPENDENT-SEGMENTS'];
+  for (let i = 0; i < n; i++) { L.push('#EXTINF:' + Math.max(0.1, Math.min(HLS_SEG, dur - i * HLS_SEG)).toFixed(3) + ',', `seg.ts?${qs}&n=${i}`); }
+  L.push('#EXT-X-ENDLIST', '');
+  return { status: 200, headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' }, text: L.join('\n') };
+}
+function hlsStart(se, n) {
+  hlsStop(se);
+  const t = n * HLS_SEG;
+  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
+  if (gpuEncoder) args.push('-hwaccel', 'auto');
+  if (t > 0) args.push('-ss', String(t));
+  args.push('-copyts', '-i', se.file, '-map', '0:v:0', '-map', `0:a:${se.a}?`);
+  const h = se.qh || 1080;
+  const rate = h >= 1080 ? ['6M', '12M'] : h >= 720 ? ['3M', '6M'] : h >= 480 ? ['1.5M', '3M'] : ['0.8M', '1.6M'];
+  args.push('-vf', `scale=-2:'min(${h},ih)'`, '-maxrate', rate[0], '-bufsize', rate[1], ...encoderArgs(), '-bf', '0', '-pix_fmt', 'yuv420p', '-force_key_frames', `expr:gte(t,n_forced*${HLS_SEG})`);
+  if (gpuEncoder === 'h264_nvenc') args.push('-forced-idr', '1');
+  if (se.ad > 0) args.push('-af', `adelay=${se.ad}:all=1`);
+  else if (se.ad < 0) args.push('-af', `atrim=start=${(-se.ad / 1000).toFixed(3)},asetpts=PTS-STARTPTS`);
+  args.push('-c:a', 'aac', '-b:a', h < 720 ? '128k' : '160k', '-ac', '2', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1',
+    '-f', 'hls', '-hls_time', String(HLS_SEG), '-hls_list_size', '0', '-hls_segment_type', 'mpegts', '-hls_flags', 'temp_file+independent_segments', '-start_number', String(n),
+    '-hls_segment_filename', path.join(se.dir, '%d.ts'), path.join(se.dir, 'live.m3u8'));
+  const proc = spawn(FFMPEG, args, { windowsHide: true });
+  se.proc = proc; se.start = n; se.done = false;
+  proc.stderr.on('data', () => {});
+  proc.on('error', () => { if (se.proc === proc) se.proc = null; });
+  proc.on('exit', code => { if (se.proc === proc) { se.proc = null; se.done = code === 0; } });
+}
+const hlsHas = (se, n) => fs.existsSync(path.join(se.dir, n + '.ts'));
+function hlsHead(se) { let h = se.start; while (hlsHas(se, h)) h++; return h; } // premier segment pas encore prêt depuis le départ de l'encodeur
+async function hlsSegment(file, q) {
+  const { a, qh, ad, sid } = hlsParams(q);
+  const n = Math.max(0, parseInt(q.get('n'), 10) || 0);
+  const key = sid + '-' + crypto.createHash('sha1').update([keyOf(file), a, qh, ad].join('|')).digest('hex').slice(0, 12);
+  let se = hlsSessions.get(key);
+  if (!se) {
+    for (const [k, o] of hlsSessions) if (k.startsWith(sid + '-')) hlsDrop(k); // un seul flux par appareil : changer de film, de piste ou de qualité libère l'ancien
+    if (hlsSessions.size >= 6) hlsDrop([...hlsSessions.entries()].sort((x, y) => x[1].used - y[1].used)[0][0]);
+    se = { file, a, qh, ad, dir: path.join(HLS_ROOT, key), proc: null, start: 0, done: false, used: 0 };
+    fs.mkdirSync(se.dir, { recursive: true });
+    hlsSessions.set(key, se);
+  }
+  se.used = Date.now(); se.last = n;
+  const out = path.join(se.dir, n + '.ts');
+  if (!hlsHas(se, n)) {
+    const head = hlsHead(se);
+    if (!se.proc || n < se.start || n > head + 3) hlsStart(se, n);
+    for (let i = 0; i < 300 && !hlsHas(se, n); i++) {
+      if (!se.proc && !hlsHas(se, n)) { if (se.done) break; return { status: 500, headers: {}, body: null }; }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    if (!hlsHas(se, n)) return { status: se.done ? 404 : 504, headers: {}, body: null };
+  }
+  // ne pas encoder tout le film d'avance, ni garder ce qui est loin derrière
+  if (se.proc && hlsHead(se) > n + HLS_AHEAD) hlsStop(se);
+  fs.readdir(se.dir, (e, names) => { if (!e) for (const f of names) { const i = parseInt(f, 10); if (f.endsWith('.ts') && (i < n - HLS_KEEP)) fs.unlink(path.join(se.dir, f), () => {}); } });
+  const st = fs.statSync(out);
+  return { status: 200, headers: { 'Content-Type': 'video/mp2t', 'Content-Length': String(st.size), 'Cache-Control': 'no-store' }, body: fs.createReadStream(out) };
 }
 
 function handleMedia(kind, file, q, range) {
@@ -1641,6 +1724,12 @@ function lanHandler(req, res) {
       res.writeHead(200, { 'Content-Type': 'text/vtt; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
       return res.end(vtt);
     }
+    if (u.pathname.startsWith('/media/hls/')) {
+      if (!allowed(p) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); }
+      if (u.pathname.endsWith('/index.m3u8')) { const r = await hlsPlaylist(p, q); res.writeHead(r.status, r.headers); return res.end(r.text || ''); }
+      if (u.pathname.endsWith('/seg.ts')) return done(await hlsSegment(p, q));
+      res.writeHead(404); return res.end();
+    }
     if (u.pathname.startsWith('/media/')) return done(handleMedia(u.pathname.slice(7), p, q, req.headers.range));
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
@@ -1766,9 +1855,10 @@ function autoBackup() {
   } catch (e) {}
 }
 app.on('second-instance', showWin);
-app.on('before-quit', () => { app.isQuitting = true; });
+app.on('before-quit', () => { app.isQuitting = true; try { hlsCleanAll(); } catch (e) {} });
 
 app.whenReady().then(async () => {
+  hlsRm(HLS_ROOT);
   config = loadJson('config.json', {});
   probes = loadJson('probes.json', {});
   levels = loadJson('levels.json', {});
@@ -1793,4 +1883,4 @@ app.whenReady().then(async () => {
   setInterval(autoBackup, 30 * 60e3);
   setInterval(checkUpdate, 6 * 3600e3);
 });
-app.on('window-all-closed', () => { if (config.tray && !app.isQuitting) return; dlnaStop(); try { if (castState.player) castState.client.stop(castState.player, () => {}); } catch (e) {} killStreams(); stopRemote(); app.quit(); });
+app.on('window-all-closed', () => { if (config.tray && !app.isQuitting) return; dlnaStop(); try { if (castState.player) castState.client.stop(castState.player, () => {}); } catch (e) {} killAll(); stopRemote(); app.quit(); });

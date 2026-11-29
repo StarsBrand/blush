@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "3.14.1",
+  "version": "3.15.0",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {
@@ -64,5 +64,5 @@
     "multicast-dns": "^7.2.5",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Accès à distance : nouveau bouton « Modifier le jeton ou l'adresse » dans les réglages, pour corriger un jeton refusé ou une adresse sans tout réinstaller."
+  "releaseNotes": "Blush sur téléphone : lecture sur iPhone et iPad (nouveau flux compatible Safari, avec avance, recul et choix de qualité), onglets en barre fixe en bas, fiches et réglages en plein écran, lecteur tactile avec gros boutons au centre, double appui à gauche ou à droite pour reculer ou avancer de 10 s, mode paysage et bouton AirPlay."
 }

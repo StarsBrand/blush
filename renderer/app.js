@@ -28,8 +28,15 @@ const URLS = {
   stream: (p, o) => {
     const qs = 't=' + o.t.toFixed(3) + '&a=' + o.a + (o.enc ? '&enc=1' : '') + (o.vc ? '&vc=' + o.vc : '') + (o.q ? '&q=' + o.q : '') + (o.ad ? '&ad=' + o.ad : '') + '&n=' + Date.now();
     return desk ? 'media://stream/' + enc(p) + '?' + qs : '/media/stream?p=' + enc(p) + '&' + qs;
-  }
+  },
+  hls: (p, o) => '/media/hls/index.m3u8?p=' + enc(p) + '&a=' + o.a + (o.q ? '&q=' + o.q : '') + (o.ad ? '&ad=' + o.ad : '') + '&s=' + HLS_SID
 };
+// iPhone, iPad et Safari refusent le flux MP4 continu : ils passent par HLS, qu'ils lisent nativement
+const UA = navigator.userAgent;
+const APPLE = !desk && (/iP(hone|ad|od)/.test(UA) || (/Macintosh/.test(UA) && /Safari/.test(UA) && !/Chrome|Chromium|Edg|Android/.test(UA)));
+const HLS_SID = Math.random().toString(36).slice(2, 12);
+const TOUCH = matchMedia('(hover: none) and (pointer: coarse)').matches;
+if (TOUCH) document.body.classList.add('touch');
 
 // =====================================================================
 // Helpers
@@ -1156,7 +1163,7 @@ async function scan() {
 let hovering = false, hoverT = 0;
 document.addEventListener('mouseover', e => {
   const c = e.target.closest('.card[data-hover]');
-  if (!c || c.contains(e.relatedTarget) || document.body.classList.contains('tv')) return;
+  if (!c || c.contains(e.relatedTarget) || document.body.classList.contains('tv') || TOUCH) return;
   hovering = true;
   clearTimeout(hoverT);
   hoverT = setTimeout(() => {
@@ -1187,7 +1194,7 @@ document.addEventListener('mouseout', e => {
 const P = { cast: null, el: $('#player'), v: $('#vid'), film: null, pr: null, mode: 'direct', offset: 0, dur: 0, audio: 0, enc: false, forceStream: false, cues: [], subKey: 'off', saveT: 0, idleT: 0, checkT: 0, nextT: 0, raf: 0, dragging: false, loadId: 0, q: 0, sprite: null, sleepT: 0, sleepEnd: 0, tick: 0 };
 P.v.volume = store.get('volume', 1);
 P.v.muted = store.get('muted', false);
-const cur = () => P.cast ? P.cast.offset + (P.cast.time || 0) : P.mode === 'direct' ? P.v.currentTime : P.offset + P.v.currentTime;
+const cur = () => P.cast ? P.cast.offset + (P.cast.time || 0) : P.mode !== 'stream' ? P.v.currentTime : P.offset + P.v.currentTime;
 const dur = () => P.dur || (isFinite(P.v.duration) ? P.v.duration : 0);
 const playing = () => P.cast ? P.cast.state === 'PLAYING' : !P.v.paused;
 
@@ -1256,7 +1263,7 @@ async function openPlayer(f, fromStart, opts = {}) {
   closeAll();
   stopTrailer();
   miniOff(); endBreak(false); queueDrop(f); warmStop();
-  P.film = f; P.forceStream = false; P.enc = false; P.cues = []; P.subKey = 'off'; P.cues2 = []; P.subKey2 = 'off'; P.sprite = null; P.skipped = {}; P.ab = { a: null, b: null }; P.pre = null;
+  P.film = f; P.forceStream = false; P.enc = false; P.hlsRetry = false; P.cues = []; P.subKey = 'off'; P.cues2 = []; P.subKey2 = 'off'; P.sprite = null; P.skipped = {}; P.ab = { a: null, b: null }; P.pre = null;
   P.v.style.transform = ''; P.norm = null; P.crop = null;
   tint(P.el, f); applyAmb();
   D.seen[f.path] = Date.now(); saveP('seen');
@@ -1329,7 +1336,7 @@ async function load(t) {
   const f = P.film, pr = P.pr, id = ++P.loadId;
   P.q = quality();
   const ad = adOf(f);
-  const direct = pr.direct && P.audio === (pr.audios[0] ? pr.audios[0].i : 0) && !P.forceStream && !P.q && !ad;
+  const direct = pr.direct && P.audio === (pr.audios[0] ? pr.audios[0].i : 0) && !P.forceStream && !P.q && !ad && (!APPLE || /\.(mp4|m4v|mov)$/i.test(f.name));
   $('#spin').hidden = false;
   clearTimeout(P.checkT);
   if (direct) {
@@ -1341,6 +1348,11 @@ async function load(t) {
     P.checkT = setTimeout(() => {
       if (P.film === f && P.mode === 'direct' && !P.v.paused && pr.audios.length && P.v.webkitAudioDecodedByteCount === 0 && P.v.webkitVideoDecodedByteCount > 0) { P.forceStream = true; load(cur()); }
     }, 4000);
+  } else if (APPLE) {
+    P.mode = 'hls'; P.offset = 0;
+    P.v.onloadedmetadata = () => { P.v.onloadedmetadata = null; if (id !== P.loadId) return; if (t > 0.5) P.v.currentTime = t; P.v.playbackRate = store.get('speed', 1); P.v.play().catch(() => {}); };
+    P.v.src = URLS.hls(f.path, { a: P.audio, ad, q: P.q });
+    P.v.load();
   } else {
     P.mode = 'stream';
     const encode = P.enc || !!P.q;
@@ -1390,6 +1402,7 @@ function paintPlayer() {
   skipButton(t, d);
 }
 function paintButtons() {
+  $('#mPlayBig').innerHTML = (P.cast ? (P.cast.state === 'PLAYING' || P.cast.state === 'BUFFERING') : !P.v.paused) ? ICON.pause : ICON.play;
   $('#mPlay').innerHTML = P.cast ? (P.cast.state === 'PLAYING' ? ICON.pause : ICON.play) : (P.v.paused ? ICON.play : ICON.pause);
   if (P.cast) {
     $('#pPlay').innerHTML = P.cast.state === 'PLAYING' || P.cast.state === 'BUFFERING' ? ICON.pause : ICON.play;
@@ -1408,12 +1421,16 @@ function seekTo(t, fromParty) {
   const d = dur();
   t = Math.max(0, Math.min(d ? d - 1 : t, t));
   if (P.cast) { if (P.cast.direct) { P.cast.time = t; desk.cast('seek', t); } else castLoadAt(t); paintPlayer(); }
-  else if (P.mode === 'direct') P.v.currentTime = t; else load(t);
+  else if (P.mode !== 'stream') P.v.currentTime = t; else load(t);
   wake();
   if (!fromParty) partyPush();
 }
 const toggle = () => { userAct(); if (P.cast) { desk.cast(P.cast.state === 'PLAYING' || P.cast.state === 'BUFFERING' ? 'pause' : 'play'); return; } if (P.v.paused) P.v.play().catch(() => {}); else P.v.pause(); };
-const fullscreen = () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else P.el.requestFullscreen().catch(() => {}); };
+const fullscreen = () => {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else if (P.el.requestFullscreen) P.el.requestFullscreen().catch(() => {});
+  else if (P.v.webkitEnterFullscreen) { try { P.v.webkitEnterFullscreen(); } catch (e) {} } // iPhone : seul le lecteur natif peut passer en plein écran
+};
 
 // --- chapters: intro / credits skip (1)
 const INTRO = /intro|opening|ouverture|g[ée]n[ée]rique(?! de fin)|op$/i, CREDITS = /credits|cr[ée]dits|g[ée]n[ée]rique de fin|ending|end$|ed$/i;
@@ -1846,11 +1863,31 @@ P.v.addEventListener('error', () => {
   if (!P.film || !P.v.getAttribute('src')) return;
   const t = cur();
   if (P.mode === 'direct') { P.forceStream = true; load(t); }
-  else if (!P.enc) { P.enc = true; load(t); }
+  else if (P.mode === 'hls' && !P.hlsRetry) { P.hlsRetry = true; load(t); }
+  else if (P.mode !== 'hls' && !P.enc) { P.enc = true; load(t); }
   else showMsg('Ce fichier ne peut pas être lu dans Blush.' + (desk ? ' Ouvre-le avec ton lecteur (VLC).' : ''));
 });
-P.v.addEventListener('click', () => { if (Date.now() - (P.dragEnd || 0) < 350) return; if ($$('.pmenu').some(m => !m.hidden)) { $$('.pmenu').forEach(m => { m.hidden = true; }); return; } toggle(); });
-P.v.addEventListener('dblclick', () => { if (P.el.classList.contains('mini')) miniOff(); else fullscreen(); });
+// tactile : un appui affiche ou masque les commandes, deux appuis à gauche ou à droite reculent ou avancent de 10 s
+let tapAt = 0, tapSide = '', wasIdle = false;
+P.el.addEventListener('touchstart', () => { wasIdle = P.el.classList.contains('idle'); }, { passive: true, capture: true });
+function touchTap(e) {
+  if ($$('.pmenu').some(m => !m.hidden)) { $$('.pmenu').forEach(m => { m.hidden = true; }); return; }
+  const r = P.el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
+  const side = x < 0.38 ? 'l' : x > 0.62 ? 'r' : '';
+  const now = Date.now();
+  if (side && side === tapSide && now - tapAt < 320) {
+    tapAt = 0; seekTo(cur() + (side === 'l' ? -10 : 10));
+    const d = $('#ptap'); d.className = 'ptap ' + side; void d.offsetWidth; d.classList.add('go');
+    wake(); return;
+  }
+  tapAt = now; tapSide = side;
+  if (wasIdle) wake(); else if (playing()) { clearTimeout(P.idleT); P.el.classList.add('idle'); }
+}
+$('#mBk').onclick = () => seekTo(cur() - 10);
+$('#mFw').onclick = () => seekTo(cur() + 10);
+$('#mPlayBig').onclick = () => { toggle(); wake(); };
+P.v.addEventListener('click', e => { if (Date.now() - (P.dragEnd || 0) < 350) return; if (TOUCH && !P.el.classList.contains('mini')) return touchTap(e); if ($$('.pmenu').some(m => !m.hidden)) { $$('.pmenu').forEach(m => { m.hidden = true; }); return; } toggle(); });
+P.v.addEventListener('dblclick', () => { if (TOUCH) return; if (P.el.classList.contains('mini')) miniOff(); else fullscreen(); });
 P.v.addEventListener('enterpictureinpicture', () => { document.body.classList.add('pip'); P.el.hidden = true; });
 P.v.addEventListener('leavepictureinpicture', () => { document.body.classList.remove('pip'); if (P.film) { P.el.hidden = false; wake(); } });
 P.el.addEventListener('mousemove', wake);
@@ -1907,7 +1944,7 @@ seekEl.addEventListener('pointercancel', () => { P.dragging = false; });
 // =====================================================================
 function reload(t) { if (P.cast) castLoadAt(t); else load(t); }
 async function openCastMenu() {
-  if (!desk) return;
+  if (!desk) { if (P.v.webkitShowPlaybackTargetPicker) { try { P.v.webkitShowPlaybackTargetPicker(); } catch (e) {} } return; } // iPhone : AirPlay
   const box = $('#pCastMenu'), list = $('#mCast');
   if (!box.hidden) { box.hidden = true; return; }
   togglePanel('#pCastMenu');

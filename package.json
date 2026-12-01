@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "3.15.2",
+  "version": "3.15.3",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {
@@ -64,5 +64,5 @@
     "multicast-dns": "^7.2.5",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Téléphone : écran fixe (plus de zoom involontaire, de glissement latéral ni d'effet élastique), et la nouvelle interface arrive tout de suite après une mise à jour au lieu de rester en cache."
+  "releaseNotes": "Synchro son et image refaite : après une avance, un recul ou un clic sur la barre du temps, le son repart exactement avec l'image (il pouvait partir plusieurs secondes en avance sur les mkv). Le son reste aussi calé pendant toute la lecture, y compris sur Chromecast et sur iPhone."
 }

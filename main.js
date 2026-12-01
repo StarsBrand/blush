@@ -168,19 +168,51 @@ async function probe(file) {
 }
 // Where will `ffmpeg -ss t -i file -c:v copy` really start? (it lands on a keyframe that depends on the container index,
 // not always the nearest one before t). We ask ffmpeg itself with the exact same -ss so the player clock matches the stream.
-async function keyframeBefore(file, t) {
-  if (t <= 0.5) return 0;
+// On mesure aussi de quoi garder le son calé sur l'image après un saut (voir seekPlan).
+const seekMemo = new Map(); // fichier|t -> { k, d, ss, ok }
+async function firstPacket(file, ss) {
+  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
+  if (ss > 0) args.push('-ss', ss.toFixed(3));
+  args.push('-i', file, '-map', '0:v:0', '-c:v', 'copy', '-an', '-frames:v', '1', '-copyts', '-f', 'framecrc', '-');
+  const out = await run(FFMPEG, args, { timeout: 20000 });
+  const tb = /#tb 0:\s*(\d+)\/(\d+)/.exec(out);
+  const line = out.split(/\r?\n/).find(l => /^0,\s*-?\d+,\s*-?\d+,/.test(l));
+  if (!tb || !line) return null;
+  const c = line.split(','), f = parseInt(tb[1], 10) / parseInt(tb[2], 10);
+  const dts = parseInt(c[1], 10) * f, pts = parseInt(c[2], 10) * f;
+  return isFinite(pts) ? { pts, dts: isFinite(dts) ? dts : pts } : null;
+}
+// Plan de saut pour le flux « copie » : l'image repart forcément d'une image clé (k), donc le son doit repartir du même instant.
+// Sans ça, le son partait de l'instant demandé (t) et se retrouvait en avance de t - k, soit plusieurs secondes sur certains films.
+//  - k  : image clé où ffmpeg atterrit vraiment pour ce saut (l'horloge du lecteur part de là)
+//  - d  : retard d'affichage de cette image (images B), que le son doit attendre aussi
+//  - ss : position à demander pour que l'image ET le son repartent de k ; ok = atterrissage vérifié
+async function seekPlan(file, t) {
+  const key = keyOf(file) + '|' + t.toFixed(3);
+  if (seekMemo.has(key)) return seekMemo.get(key);
+  let plan = { k: t <= 0.5 ? 0 : t, d: 0, ss: t <= 0.5 ? 0 : t, ok: false };
   try {
-    const out = await run(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-ss', t.toFixed(3), '-i', file, '-map', '0:v:0', '-c:v', 'copy', '-an', '-frames:v', '1', '-copyts', '-f', 'framecrc', '-'], { timeout: 20000 });
-    const tb = /#tb 0:\s*(\d+)\/(\d+)/.exec(out);
-    const line = out.split(/\r?\n/).find(l => /^0,\s*-?\d+,\s*-?\d+,/.test(l));
-    if (tb && line) {
-      const v = parseInt(line.split(',')[2], 10) * parseInt(tb[1], 10) / parseInt(tb[2], 10);
-      if (isFinite(v) && v >= 0 && v <= t + 1) return v;
+    if (t <= 0.5) {
+      const p0 = await firstPacket(file, 0);
+      plan = { k: 0, d: p0 ? Math.max(0, Math.min(0.5, p0.pts - p0.dts)) : 0, ss: 0, ok: true };
+    } else {
+      const p1 = await firstPacket(file, t);
+      if (p1 && p1.pts >= 0 && p1.pts <= t + 1) {
+        const k = p1.pts, d = Math.max(0, Math.min(0.5, p1.pts - p1.dts));
+        plan = { k, d, ss: t, ok: false };
+        if (k <= 0.01) plan = { k: 0, d, ss: 0, ok: true };
+        else for (const eps of [0.002, 0.14, 0.3]) { // selon le format, ffmpeg recule un peu avant de chercher l'image clé
+          const p2 = await firstPacket(file, k + eps);
+          if (p2 && Math.abs(p2.pts - k) < 0.0015) { plan = { k, d, ss: k + eps, ok: true }; break; }
+        }
+      }
     }
   } catch (e) {}
-  return t;
+  if (seekMemo.size > 400) seekMemo.delete(seekMemo.keys().next().value);
+  seekMemo.set(key, plan);
+  return plan;
 }
+async function keyframeBefore(file, t) { return (await seekPlan(file, t)).k; }
 
 // ---------- media serving (shared by the app protocol and the LAN server) ----------
 const liveProcs = new Set();
@@ -205,12 +237,19 @@ function serveFile(file, range, dl) {
 }
 
 function serveStream(file, q) {
-  const t = Math.max(0, parseFloat(q.get('t')) || 0);
+  let t = Math.max(0, parseFloat(q.get('t')) || 0);
   const a = Math.max(0, parseInt(q.get('a'), 10) || 0);
   const qh = parseInt(q.get('q'), 10) || 0; // 720 / 480 : reduced quality for slow connections
-  const enc = q.get('enc') === '1' || qh > 0;
+  let enc = q.get('enc') === '1' || qh > 0;
   const hevc = q.get('vc') === 'hevc';
   const ad = Math.max(-5000, Math.min(5000, parseInt(q.get('ad'), 10) || 0)); // audio delay in ms (+ = later)
+  // synchro son/image : en copie, on repart de l'image clé mesurée et on comble le début du son pour qu'il démarre exactement avec l'image
+  let pad = 0;
+  if (!enc) {
+    const plan = seekMemo.get(keyOf(file) + '|' + t.toFixed(3));
+    if (plan && plan.ok) { pad = Math.max(0, Math.round((plan.d + (plan.ss - plan.k)) * 1000) - 20); t = plan.ss; }
+    else if (plan && t > 0.5 && !hevc) { enc = true; t = plan.k; } // atterrissage non vérifiable : on réencode depuis l'image clé, précis à l'image près
+  }
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
   if (enc && gpuEncoder) args.push('-hwaccel', 'auto');
   if (t > 0) args.push('-ss', t.toFixed(3));
@@ -219,8 +258,12 @@ function serveStream(file, q) {
     if (qh) { const rate = qh >= 1080 ? ['6M', '12M'] : qh >= 720 ? ['3M', '6M'] : qh >= 480 ? ['1.5M', '3M'] : ['0.8M', '1.6M']; args.push('-vf', `scale=-2:'min(${qh},ih)'`, '-maxrate', rate[0], '-bufsize', rate[1]); }
     args.push(...encoderArgs(), '-bf', '0', '-pix_fmt', 'yuv420p', '-g', '48');
   } else { args.push('-c:v', 'copy'); if (hevc) args.push('-tag:v', 'hvc1'); }
-  if (ad > 0) args.push('-af', `adelay=${ad}:all=1`);
-  else if (ad < 0) args.push('-af', `atrim=start=${(-ad / 1000).toFixed(3)},asetpts=PTS-STARTPTS`);
+  const af = [];
+  if (ad > 0) af.push(`adelay=${ad}:all=1`);
+  else if (ad < 0) af.push(`atrim=start=${(-ad / 1000).toFixed(3)}`, 'asetpts=PTS-STARTPTS');
+  if (pad > 0) af.push(`adelay=${pad}:all=1`, `asetpts=PTS-${(pad / 1000).toFixed(3)}/TB`); // silence de calage, placé avant le premier échantillon
+  af.push(enc && !ad ? 'aresample=async=1000:first_pts=0' : 'aresample=async=1000'); // comble les trous d'horodatage du son (et un début tardif) au lieu de le laisser glisser
+  args.push('-af', af.join(','));
   args.push('-c:a', 'aac', '-b:a', qh && qh < 720 ? '128k' : '192k', '-ac', '2', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1',
     '-avoid_negative_ts', 'make_zero', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '2000000', 'pipe:1');
   const proc = spawn(FFMPEG, args, { windowsHide: true });
@@ -272,8 +315,9 @@ function hlsStart(se, n) {
   const rate = h >= 1080 ? ['6M', '12M'] : h >= 720 ? ['3M', '6M'] : h >= 480 ? ['1.5M', '3M'] : ['0.8M', '1.6M'];
   args.push('-vf', `scale=-2:'min(${h},ih)'`, '-maxrate', rate[0], '-bufsize', rate[1], ...encoderArgs(), '-bf', '0', '-pix_fmt', 'yuv420p', '-force_key_frames', `expr:gte(t,n_forced*${HLS_SEG})`);
   if (gpuEncoder === 'h264_nvenc') args.push('-forced-idr', '1');
-  if (se.ad > 0) args.push('-af', `adelay=${se.ad}:all=1`);
-  else if (se.ad < 0) args.push('-af', `atrim=start=${(-se.ad / 1000).toFixed(3)},asetpts=PTS-STARTPTS`);
+  if (se.ad > 0) args.push('-af', `adelay=${se.ad}:all=1,aresample=async=1000`);
+  else if (se.ad < 0) args.push('-af', `atrim=start=${(-se.ad / 1000).toFixed(3)},asetpts=PTS-STARTPTS,aresample=async=1000`);
+  else args.push('-af', 'aresample=async=1000'); // le son reste calé sur ses horodatages, sans glisser
   args.push('-c:a', 'aac', '-b:a', h < 720 ? '128k' : '160k', '-ac', '2', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1',
     '-f', 'hls', '-hls_time', String(HLS_SEG), '-hls_list_size', '0', '-hls_segment_type', 'mpegts', '-hls_flags', 'temp_file+independent_segments', '-start_number', String(n),
     '-hls_segment_filename', path.join(se.dir, '%d.ts'), path.join(se.dir, 'live.m3u8'));

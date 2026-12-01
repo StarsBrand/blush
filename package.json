@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "3.15.3",
+  "version": "3.16.0",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {
@@ -64,5 +64,5 @@
     "multicast-dns": "^7.2.5",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Synchro son et image refaite : après une avance, un recul ou un clic sur la barre du temps, le son repart exactement avec l'image (il pouvait partir plusieurs secondes en avance sur les mkv). Le son reste aussi calé pendant toute la lecture, y compris sur Chromecast et sur iPhone."
+  "releaseNotes": "Titres privés : un cadenas sur la fiche d'un film ou d'une série le rend visible uniquement par ton profil (il disparaît de la bibliothèque des autres, sur le PC comme à distance). Pense à mettre un mot de passe sur ton profil."
 }

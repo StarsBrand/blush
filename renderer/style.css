@@ -935,3 +935,5 @@ body.touch .pb:hover{background:none}
 @keyframes mup{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
 @keyframes ptap{0%{opacity:.9;transform:scale(.6)}100%{opacity:0;transform:scale(1.5)}}
 @media(prefers-reduced-motion:reduce){.ov.on .sheet,.ov.on .set{animation:none}.ptap.go{animation:none}}
+
+.btn.round[data-priv].on{background:var(--pink);color:#1a0610;border-color:transparent}

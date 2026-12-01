@@ -15,7 +15,7 @@ async function call(name, ...args) {
   return j;
 }
 const api = desk || (isWeb ? {
-  defaultDir: () => call('defaultDir'), dirs: () => call('dirs'), scan: () => call('scan'), probe: p => call('probe', p),
+  defaultDir: () => call('defaultDir'), dirs: () => call('dirs'), scan: (pid, t) => call('scan', pid, t), privSet: (pid, t, k, on, paths) => call('privSet', pid, t, k, on, paths), probe: p => call('probe', p),
   keyframe: (p, t) => call('keyframe', p, t), subs: (p, s) => call('subs', p, s), stopStreams: async () => true, on() {},
   stateGet: () => call('stateGet'), unlockProfile: (id, pw) => call('unlockProfile', id, pw), profileData: (id, t) => call('profileData', id, t),
   profileSave: (p, t, pw) => call('profileSave', p, t, pw), profileDelete: (id, t) => call('profileDelete', id, t),
@@ -759,7 +759,7 @@ function openDetail(f) {
     (m && m.genres.length ? '<div class="tags">' + m.genres.map(g => '<span>' + esc(g) + '</span>').join('') + '</div>' : '') +
     '<div class="acts" style="margin-top:18px"><button class="btn pri" data-play="' + esc(f.id) + '">' + ICON.play + (p ? 'Reprendre' : 'Lecture') + '</button>' +
     (p ? '<button class="btn sec" data-act="restart">Depuis le début</button>' : '') +
-    '<button class="btn sec round" data-mylist="' + esc(k) + '" title="Ma liste" aria-label="Ma liste">' + (D.list[k] ? ICON.check : ICON.plus) + '</button>' +
+    '<button class="btn sec round" data-mylist="' + esc(k) + '" title="Ma liste" aria-label="Ma liste">' + (D.list[k] ? ICON.check : ICON.plus) + '</button>' + privBtn(k) +
     queueBtn(queueKeyOf(f)) + sessBtn(k) +
     (m && m.trailer ? (desk ? '<button class="btn sec" data-act="trailer">Bande-annonce</button>' : '<a class="btn sec" target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=' + esc(m.trailer) + '">Bande-annonce</a>') : '') +
     '<button class="btn sec" data-act="watched">' + (D.watched[f.path] ? 'Marquer non vu' : 'Marquer comme vu') + '</button>' + colPicker(k) + '</div>' + sessForm(k) + endTxt +
@@ -797,7 +797,7 @@ function openShow(key, season) {
     '<p class="meta">' + line.map(x => String(x).startsWith('<') ? x : esc(x)).join(' · ') + '</p>' +
     (m && m.genres.length ? '<div class="tags">' + m.genres.map(g => '<span>' + esc(g) + '</span>').join('') + '</div>' : '') +
     '<div class="acts" style="margin-top:18px"><button class="btn pri" data-play="' + esc(next.id) + '">' + ICON.play + (progress[next.id] ? 'Reprendre ' : 'Lecture ') + epCode(next) + '</button>' +
-    '<button class="btn sec round" data-mylist="' + esc(k) + '" title="Ma liste" aria-label="Ma liste">' + (D.list[k] ? ICON.check : ICON.plus) + '</button>' + queueBtn(k) + sessBtn(k) + colPicker(k) +
+    '<button class="btn sec round" data-mylist="' + esc(k) + '" title="Ma liste" aria-label="Ma liste">' + (D.list[k] ? ICON.check : ICON.plus) + '</button>' + privBtn(k) + queueBtn(k) + sessBtn(k) + colPicker(k) +
     (desk ? '<button class="btn sec" data-fixshow="' + esc(key) + '">Corriger la série</button>' : '') + '<button class="btn sec" data-hide="' + esc(k) + '">Masquer cette série</button></div>' +
     (m && m.overview ? '<p class="over">' + esc(m.overview) + '</p>' : '') +
     (m && m.cast.length ? '<p class="cred">Avec : <b>' + people(m.cast) + '</b></p>' : '') +
@@ -1129,21 +1129,23 @@ function banner(text, label, fn) {
 function closeAll() { $$('.ov').forEach(o => { if (o.id !== 'profEdit' && o.id !== 'lock') o.classList.remove('on'); }); current = null; }
 
 // =====================================================================
+const privBtn = k => { const on = k.startsWith('s:') ? films.some(x => x.ep && x.ep.key === k.slice(2) && x.priv) : films.some(x => x.path === k.slice(2) && x.priv); return '<button class="btn sec round' + (on ? ' on' : '') + '" data-priv="' + esc(k) + '" title="' + (on ? 'Privé : visible seulement par ton profil' : 'Rendre privé (visible seulement par ton profil)') + '" aria-label="Privé" aria-pressed="' + on + '">' + ICON.lock + '</button>'; };
 // Library scan
 // =====================================================================
-let scanning = false, loaded = false;
+let scanning = false, loaded = false, rescan = false;
 async function scan() {
-  if (!api || scanning) return;
+  if (!api) return;
+  if (scanning) { rescan = true; return; } // un scan lancé avant le choix du profil ne contient pas ses titres privés
   scanning = true;
   try {
-    const r = await api.scan();
+    const r = await api.scan(me ? me.id : '', token);
     if (!r.ok) { banner('Impossible de lire ta bibliothèque (' + r.error + ').', desk ? 'Réglages' : '', openSettings); if (!loaded) { loaded = true; render(); } return; }
     if (r.errors && r.errors.length && desk) banner('Dossier introuvable : ' + r.errors.join(', ') + '. Disque débranché ?', 'Réglages', openSettings); else banner('');
     dirs = r.dirs || dirs;
     Object.assign(metas, r.metas || {});
     Object.assign(showMetas, r.shows || {});
     const firstLoad = !loaded; loaded = true;
-    const nsig = r.films.map(f => f.path + f.poster + f.thumb + !!f.probe).sort().join('|');
+    const nsig = (me ? me.id : '') + '#' + r.films.map(f => f.path + f.poster + f.thumb + !!f.probe + (f.priv ? 'P' : '')).sort().join('|');
     loadRatingStats(); ackRequests();
     if (nsig === sig) { if (firstLoad) render(); return; }
     const before = new Set(films.map(f => f.path));
@@ -1154,7 +1156,7 @@ async function scan() {
     const fresh = firstScan ? [] : films.filter(f => !before.has(f.path));
     if (fresh.length === 1) toast((fresh[0].ep ? 'Nouvel épisode : ' : 'Nouveau film : ') + T(fresh[0]));
     else if (fresh.length > 1) toast(fresh.length + ' nouveautés ajoutées');
-  } catch (e) { /* server busy */ } finally { scanning = false; }
+  } catch (e) { /* server busy */ } finally { scanning = false; if (rescan) { rescan = false; scan(); } }
 }
 
 // =====================================================================
@@ -2347,6 +2349,7 @@ async function selectProfile(id, tok) {
   let data;
   try { data = await api.profileData(id, tok || tokens[id] || ''); } catch (e) { if (p.locked) return askPassword(p, t => selectProfile(id, t)); data = {}; }
   me = p; token = tok || tokens[id] || ''; manage = false;
+  scan();
   for (const k of Object.keys(DEF)) D[k] = data[k] != null ? data[k] : JSON.parse(JSON.stringify(DEF[k]));
   D.stats = Object.assign({ time: 0, genres: {}, plays: {}, days: {} }, D.stats);
   store.set('lastProfile', id);
@@ -3314,6 +3317,21 @@ document.addEventListener('click', async e => {
   if (sgc) { if (view !== 'saga') sagaBack = view; closeAll(); setView('saga', sgc.dataset.saga); return; }
   const pe = e.target.closest('[data-person]');
   if (pe) { closeAll(); setView('person', pe.dataset.person); return; }
+  const pv = e.target.closest('[data-priv]');
+  if (pv && me) {
+    const k = pv.dataset.priv, on = pv.getAttribute('aria-pressed') !== 'true';
+    const isShow = k.startsWith('s:');
+    const one = isShow ? null : films.find(x => x.path === k.slice(2));
+    const grp = isShow ? films.filter(x => x.ep && x.ep.key === k.slice(2)) : films.filter(x => x === one || (one && !x.ep && one.gk && x.gk === one.gk));
+    api.privSet(me.id, token, k, on, isShow ? [] : grp.map(x => x.path)).then(() => {
+      grp.forEach(x => { if (on) x.priv = true; else delete x.priv; });
+      pv.classList.toggle('on', on); pv.setAttribute('aria-pressed', String(on));
+      pv.title = on ? 'Privé : visible seulement par ton profil' : 'Rendre privé (visible seulement par ton profil)';
+      toast(on ? (me.locked ? 'Privé : visible seulement par ton profil' : 'Privé. Mets un mot de passe sur ton profil, sinon n’importe qui peut l’ouvrir.') : 'De nouveau visible par tout le monde');
+      scheduleRender();
+    }).catch(err => toast(/autre profil/.test(err.message) ? 'Ce titre est privé pour un autre profil' : 'Impossible de changer la visibilité'));
+    return;
+  }
   const ml = e.target.closest('[data-mylist]');
   if (ml) {
     const k = ml.dataset.mylist;

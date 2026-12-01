@@ -952,14 +952,32 @@ const API = {
   async dirs() { return getDirs(); },
   async addDir(p) { if (p && !getDirs().some(d => d.toLowerCase() === p.toLowerCase())) { config.dirs.push(p); saveJson('config.json', config); } return getDirs(); },
   async removeDir(p) { config.dirs = getDirs().filter(d => d !== p); if (!config.dirs.length) config.dirs = [defaultDir()]; saveJson('config.json', config); return getDirs(); },
-  async scan() {
+  // Titres privés (non répertoriés) : seul le profil qui les a marqués les reçoit dans sa bibliothèque.
+  async privSet(pid, token, key, on, paths) {
+    needToken(pid, token);
+    const pr = state.priv || (state.priv = { f: {}, s: {} });
+    const set = (map, k) => { const owner = map[k]; if (owner && owner !== pid && state.profiles.some(x => x.id === owner)) throw new Error('privé pour un autre profil'); if (on) map[k] = pid; else delete map[k]; };
+    if (String(key).startsWith('s:')) set(pr.s, String(key).slice(2));
+    else for (const fp of (Array.isArray(paths) && paths.length ? paths : [String(key).slice(2)]).slice(0, 50)) set(pr.f, keyOf(String(fp)));
+    saveJson('state.json', state);
+    notify('library-changed');
+    return true;
+  },
+  async scan(pid, token) {
     try {
       const dirs = getDirs();
       currentDirs = dirs.slice();
       await fsp.mkdir(dirs[0], { recursive: true }).catch(() => {});
-      const list = await scan();
+      const full = await scan();
+      let viewer = null;
+      try { if (pid) { needToken(pid, token); viewer = pid; } } catch (e) {}
+      const pr = state.priv || { f: {}, s: {} };
+      const alive = id => id && state.profiles.some(x => x.id === id) ? id : null; // profil supprimé : le titre redevient visible
+      const ownerOf = f => alive(pr.f[keyOf(f.path)]) || (f.ep ? alive(pr.s[f.ep.key]) : null);
+      const list = full.filter(f => { const o = ownerOf(f); return !o || o === viewer; }).map(f => ownerOf(f) ? { ...f, priv: true } : f);
+      list.errors = full.errors;
       watchAll(dirs);
-      checkNew(list);
+      checkNew(full);
       reconcileRequests();
       background();
       const showKeys = [...new Set(list.filter(f => f.ep).map(f => f.ep.key))];
@@ -1778,7 +1796,7 @@ function lanHandler(req, res) {
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
       const args = q.get('args') ? JSON.parse(q.get('args')) : [];
-      const open = ['defaultDir', 'dirs', 'scan', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'loudness', 'cropInfo', 'accent', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer', 'requestList', 'requestAdd', 'requestSet', 'requestDelete', 'requestAck', 'tmdbSearch', 'tmdbMovie', 'tmdbPerson', 'tmdbSuggest', 'tmdbMood', 'subSearch', 'journalPlay', 'guestJoin'];
+      const open = ['defaultDir', 'dirs', 'scan', 'privSet', 'probe', 'keyframe', 'subs', 'stopStreams', 'stateGet', 'unlockProfile', 'profileData', 'profileSave', 'profileDelete', 'statePatch', 'nowPlaying', 'sprite', 'loudness', 'cropInfo', 'accent', 'hubSend', 'reviews', 'ratingStats', 'groupSave', 'groupDelete', 'groupOrder', 'profileMove', 'adminClearPassword', 'adminTransfer', 'requestList', 'requestAdd', 'requestSet', 'requestDelete', 'requestAck', 'tmdbSearch', 'tmdbMovie', 'tmdbPerson', 'tmdbSuggest', 'tmdbMood', 'subSearch', 'journalPlay', 'guestJoin'];
       if (!open.includes(name)) return sendJson(res, 403, { error: 'forbidden' });
       if (name === 'stopStreams') return sendJson(res, 200, true);
       try { ctx = cctx; const pr = API[name](...args); ctx = null; sendJson(res, 200, await pr); } catch (e) { ctx = null; sendJson(res, 500, { error: e.message }); }

@@ -76,6 +76,8 @@ contextBridge.exposeInMainWorld('blush', {
   saveClip: (name, data) => ipcRenderer.invoke('save-clip', name, data),
   saveText: (name, text) => ipcRenderer.invoke('save-text', name, text),
   renamePlan: () => ipcRenderer.invoke('rename-plan'),
+  sortPlan: sagaOf => ipcRenderer.invoke('sort-plan', sagaOf),
+  sortApply: (ids, sagaOf) => ipcRenderer.invoke('sort-apply', ids, sagaOf),
   renameApply: ids => ipcRenderer.invoke('rename-apply', ids),
   renameLast: () => ipcRenderer.invoke('rename-last'),
   renameUndo: () => ipcRenderer.invoke('rename-undo'),

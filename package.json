@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "3.16.0",
+  "version": "3.17.0",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {
@@ -64,5 +64,5 @@
     "multicast-dns": "^7.2.5",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Titres privés : un cadenas sur la fiche d'un film ou d'une série le rend visible uniquement par ton profil (il disparaît de la bibliothèque des autres, sur le PC comme à distance). Pense à mettre un mot de passe sur ton profil."
+  "releaseNotes": "Dossiers Films, Séries et Sagas : ce qui est dans « Films » s'affiche comme un film, dans « Séries » comme une série, dans « Sagas / Nom » comme une saga. Nouveau bouton « Ranger en dossiers Films, Séries, Sagas » (Réglages, Entretien de la bibliothèque) : il déplace tes fichiers au bon endroit avec aperçu, et s'annule en un clic."
 }

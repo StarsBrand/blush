@@ -209,10 +209,14 @@ function buildSagas() {
   sagas = []; sagaIdx = new Map();
   const se = D.sagaEdit || {}, out = se.out || {}, custom = se.custom || [];
   const taken = new Set(); for (const c of custom) for (const g of c.ids) taken.add(g);
-  const pool = movies.filter(f => !out[f.gk] && !taken.has(f.gk));
+  const byDir = new Map(); // films rangés dans Sagas/<Nom> : le dossier fait la saga
+  for (const f of movies) if (f.saga) { const k = f.saga.toLowerCase(); if (!byDir.has(k)) byDir.set(k, { name: f.saga, list: [] }); byDir.get(k).list.push(f); }
+  const inDir = new Set([...byDir.values()].flatMap(g => g.list.map(f => f.id)));
+  const pool = movies.filter(f => !out[f.gk] && !taken.has(f.gk) && !inDir.has(f.id));
   const used = new Set(), byCol = new Map();
   for (const f of pool) { const m = meta(f); if (m && m.collection) { const l = byCol.get(m.collection.id) || []; l.push(f); byCol.set(m.collection.id, l); } }
   const add = (key, name, list) => { const sg = { key, name, films: list.slice().sort(sgOrder), added: Math.max(...list.map(f => f.added)) }; sagas.push(sg); for (const f of list) { sagaIdx.set(f.id, sg); used.add(f.id); } };
+  for (const [k, g] of byDir) add('d' + k, g.name, g.list);
   const tm = [];
   for (const [id, l] of byCol) if (l.length >= 2) { const name = sgClean(meta(l[0]).collection.name); tm.push({ key: 'c' + id, name, list: l, tk: sgToks(name) }); }
   // un film sans fiche rejoint la saga TMDB dont son titre commence par le nom
@@ -3141,7 +3145,7 @@ async function openCare() {
   closeAll(); $('#care').classList.add('on'); $('#careBody').innerHTML = '<p class="meta">Analyse…</p>';
   let disks = []; try { disks = await desk.diskInfo(); } catch (e) {}
   $('#careBody').innerHTML = careHtml(disks);
-  desk.renameLast().then(l => { const b = $('[data-lib="undoren"]'); if (b && l) { b.hidden = false; b.textContent = 'Annuler le dernier renommage (' + l.n + ' fichier' + (l.n > 1 ? 's' : '') + ')'; } }).catch(() => {});
+  desk.renameLast().then(l => { const b = $('[data-lib="undoren"]'); if (b && l) { b.hidden = false; b.textContent = 'Annuler le dernier rangement ou renommage (' + l.n + ' fichier' + (l.n > 1 ? 's' : '') + ')'; } }).catch(() => {});
 }
 $('#careOpen').onclick = () => { if (desk) openCare(); };
 $('#care').addEventListener('click', e => {
@@ -3653,7 +3657,7 @@ document.addEventListener('click', e => {
 });
 // --- lot D : renommage propre, correction en lot, historique CSV, réalisateurs, stats par film
 const libTools = () => '<h4>Noms et fiches</h4><p class="meta">Blush peut renommer tes films d’après leur fiche TMDB (« Titre (Année).ext », sous-titres et affiche du même nom compris) et proposer une fiche aux films qu’il n’a pas reconnus. Rien ne change sur ton disque avant ta validation, et le renommage s’annule.</p>' +
-  '<div class="acts"><button class="btn sec" data-lib="rename">Renommer proprement mes fichiers</button><button class="btn sec" data-lib="batchfix">Corriger les films sans fiche</button><button class="btn sec" data-lib="undoren" hidden>Annuler le dernier renommage</button></div>';
+  '<div class="acts"><button class="btn sec" data-lib="sort">Ranger en dossiers Films, Séries, Sagas</button><button class="btn sec" data-lib="rename">Renommer proprement mes fichiers</button><button class="btn sec" data-lib="batchfix">Corriger les films sans fiche</button><button class="btn sec" data-lib="undoren" hidden>Annuler le dernier renommage</button></div>';
 function remapDeep(v, map) {
   if (typeof v === 'string') return map.has(v) ? map.get(v) : v;
   if (Array.isArray(v)) return v.map(x => remapDeep(x, map));
@@ -3665,6 +3669,8 @@ function remapD(pairs) {
   const map = new Map(pairs);
   for (const k of Object.keys(D)) { D[k] = remapDeep(D[k], map); saveP(k); }
 }
+// saga de chaque film (détectée ou créée à la main), pour ranger les fichiers dans Sagas/<Nom>
+function sortSagaMap() { const o = {}; for (const f of films) { if (f.ep) continue; const sg = sagaIdx.get(f.id) || sagaIdx.get(((movies.find(m => m.gk === f.gk)) || f).id); if (sg && sg.films.length >= 2) o[f.path] = sg.name; } return o; }
 const careBack = '<button class="btn sec sm" data-lib="care">' + ICON.left + 'Retour</button>';
 async function libAction(el) {
   const a = el.dataset.lib, body = $('#careBody');
@@ -3679,6 +3685,25 @@ async function libAction(el) {
       : '<p class="meta">Tous les noms sont déjà propres, ou les films n’ont pas encore de fiche.</p>');
     return;
   }
+  if (a === 'sort') {
+    body.innerHTML = careBack + '<p class="meta">Analyse des dossiers…</p>';
+    const so = sortSagaMap();
+    let plan = []; try { plan = await desk.sortPlan(so); } catch (e) { body.innerHTML = careBack + '<p class="meta">Analyse impossible : ' + esc(e.message) + '</p>'; return; }
+    const cnt = k => plan.filter(x => x.kind === k).length;
+    body.innerHTML = careBack + '<h4>Ranger en dossiers Films, Séries, Sagas</h4>' + (plan.length
+      ? '<p class="meta">' + plan.length + ' fichier' + (plan.length > 1 ? 's' : '') + ' à déplacer : ' + cnt('film') + ' vers Films, ' + cnt('serie') + ' vers Séries, ' + cnt('saga') + ' vers Sagas. Sous-titres et affiches suivent, tout comme ton historique. Décoche ce que tu veux laisser en place. Annulable ensuite.</p>' +
+        '<div class="acts"><button class="btn pri" data-lib="sortapply">Ranger <span id="renN">' + plan.length + '</span> fichier' + (plan.length > 1 ? 's' : '') + '</button></div>' +
+        '<ul class="carelist renlist">' + plan.map(x => '<li><label><input type="checkbox" data-renid="' + esc(x.id) + '" checked><span>' + esc(x.name) + '<b>' + esc(x.label) + '</b>' + (x.subs ? '<em>+ ' + x.subs + ' fichier' + (x.subs > 1 ? 's' : '') + ' associé' + (x.subs > 1 ? 's' : '') + '</em>' : '') + '</span></label></li>').join('') + '</ul>'
+      : '<p class="meta">Tout est déjà rangé. Ce qui est dans « Films » s’affiche comme un film, dans « Séries » comme une série, dans « Sagas / Nom » comme une saga.</p>');
+    return;
+  }
+  if (a === 'sortapply') {
+    const ids = $$('#careBody [data-renid]').filter(c => c.checked).map(c => c.dataset.renid);
+    if (!ids.length) { toast('Aucun fichier coché'); return; }
+    el.disabled = true; el.textContent = 'Rangement en cours…';
+    try { const r = await desk.sortApply(ids, sortSagaMap()); remapD(r.map); sig = null; await scan(); toast(r.n + ' fichier' + (r.n > 1 ? 's' : '') + ' rangé' + (r.n > 1 ? 's' : '')); } catch (e) { toast('Rangement impossible : ' + e.message); }
+    return openCare();
+  }
   if (a === 'renapply') {
     const ids = $$('#careBody [data-renid]').filter(c => c.checked).map(c => c.dataset.renid);
     if (!ids.length) { toast('Aucun fichier coché'); return; }
@@ -3688,7 +3713,7 @@ async function libAction(el) {
   }
   if (a === 'undoren') {
     el.disabled = true;
-    try { const r = await desk.renameUndo(); remapD(r.map); sig = null; await scan(); toast(r.n ? r.n + ' fichier' + (r.n > 1 ? 's' : '') + ' remis sous leur ancien nom' : 'Rien à annuler'); } catch (e) { toast('Annulation impossible : ' + e.message); }
+    try { const r = await desk.renameUndo(); remapD(r.map); sig = null; await scan(); toast(r.n ? r.n + ' fichier' + (r.n > 1 ? 's' : '') + ' remis à leur place d’origine' : 'Rien à annuler'); } catch (e) { toast('Annulation impossible : ' + e.message); }
     return openCare();
   }
   if (a === 'batchfix') return careBatch();

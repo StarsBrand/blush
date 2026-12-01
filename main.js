@@ -488,7 +488,7 @@ async function walk(dir, depth, folder, out) {
   for (const e of entries) {
     if (e.name.startsWith('.') || e.name.startsWith('$')) continue;
     const full = path.join(dir, e.name);
-    if (e.isDirectory() && depth < 3) await walk(full, depth + 1, folder || e.name, out);
+    if (e.isDirectory() && depth < 5) await walk(full, depth + 1, folder || e.name, out);
     else if (e.isFile() && VIDEO.test(e.name)) out.vids.push({ path: full, name: e.name, folder });
     else if (e.isFile() && IMG.test(e.name)) out.imgs.set(FOLDER_ART.test(e.name) ? path.dirname(full).toLowerCase() + '#folder' : stemOf(full), full);
     else if (e.isFile() && SUB.test(e.name)) out.subs.push(full);
@@ -510,6 +510,44 @@ function parseEpisode(name, folder) {
     }
   }
   return null;
+}
+// ---------- classement par dossier : Films / Séries / Sagas ----------
+// Un dossier nommé « Films », « Séries » ou « Sagas » impose le type de tout ce qu'il contient, quel que soit le nom des fichiers.
+const CAT_RE = { film: /^(films?|movies?)$/, serie: /^(series?( tv)?|tv|shows?|animes?)$/, saga: /^(sagas?|collections?)$/ };
+const CAT_DIR = { film: 'Films', serie: 'Séries', saga: 'Sagas' };
+function rootOf(file) { const k = file.toLowerCase(); return getDirs().filter(d => k.startsWith(d.toLowerCase().replace(/[\\/]+$/, '') + path.sep)).sort((a, b) => b.length - a.length)[0] || ''; }
+// -> { cat, sub } : catégorie imposée et dossiers situés sous le dossier de catégorie
+function folderCat(file) {
+  const root = rootOf(file); if (!root) return null;
+  const segs = path.relative(root, path.dirname(file)).split(/[\\/]+/).filter(Boolean);
+  for (let i = 0; i < segs.length; i++) for (const cat of ['serie', 'saga', 'film']) if (CAT_RE[cat].test(noAccent(segs[i]).trim())) return { cat, sub: segs.slice(i + 1) };
+  const rb = noAccent(path.basename(root)); // un dossier de bibliothèque lui-même nommé Séries ou Sagas (pas Films : il contient souvent de tout)
+  for (const cat of ['serie', 'saga']) if (CAT_RE[cat].test(rb)) return { cat, sub: segs };
+  return null;
+}
+const showKeyOf = n => noAccent(n).replace(/[^a-z0-9]+/g, ' ').trim();
+function applyFolders(list) {
+  const loose = new Map(); // épisodes sans numéro lisible : numérotés par ordre de nom dans leur saison
+  for (const f of list) {
+    const fc = folderCat(f.path); if (!fc) continue;
+    if (fc.cat === 'film') { f.ep = null; f.cat = 'film'; continue; }
+    if (fc.cat === 'saga') { f.ep = null; f.cat = 'saga'; if (fc.sub[0]) f.saga = fc.sub[0].replace(/[._]+/g, ' ').trim(); continue; }
+    f.cat = 'serie';
+    const base = f.name.replace(/\.[^.]+$/, '');
+    const seasonDir = fc.sub.slice(1).map(x => /(?:saison|season|^s)\s*0*(\d{1,2})\b/i.exec(x)).find(Boolean);
+    const name = (fc.sub[0] || (f.ep && f.ep.name) || parseName(f.name).title || base).replace(/[._]+/g, ' ').trim();
+    const show = { name: name.charAt(0).toUpperCase() + name.slice(1), key: showKeyOf(name) || 'serie' };
+    if (f.ep) { f.ep = { ...f.ep, ...show }; continue; }
+    const s = seasonDir ? parseInt(seasonDir[1], 10) : 1;
+    const m = /(?:^|[\s._\-\[(])(?:e|ep|episode|épisode)[\s._-]*0*(\d{1,3})(?!\d)/i.exec(base) || /^\s*0*(\d{1,3})(?=[\s._\-)\]]|$)/.exec(base) || /[\s._]-[\s._]*0*(\d{1,3})(?=[\s._\-\[(]|$)/.exec(base);
+    f.ep = { ...show, s, e: m ? parseInt(m[1], 10) : 0 };
+    if (!m) { const k = show.key + '|' + s; if (!loose.has(k)) loose.set(k, []); loose.get(k).push(f); }
+  }
+  for (const [k, l] of loose) {
+    const used = new Set(list.filter(f => f.ep && f.ep.e && f.ep.key + '|' + f.ep.s === k).map(f => f.ep.e));
+    let n = 1;
+    for (const f of l.sort((a, b) => a.name.localeCompare(b.name, 'fr', { numeric: true }))) { while (used.has(n)) n++; f.ep.e = n; used.add(n); }
+  }
 }
 async function scan() {
   const out = { vids: [], imgs: new Map(), subs: [] };
@@ -535,6 +573,7 @@ async function scan() {
       });
     } catch (e) { /* vanished */ }
   }
+  applyFolders(list);
   films = list;
   list.errors = out.errors || [];
   return list;
@@ -1337,11 +1376,55 @@ function migratePaths(pairs) {
 let renameMem = null;
 const renameStack = () => { if (!renameMem) { const l = loadJson('renames.json', []); renameMem = Array.isArray(l) ? l : []; } return renameMem.slice(); };
 const renameSave = st => { renameMem = st.slice(-5); saveJson('renames.json', renameMem); };
+// Rangement : déplace chaque fichier dans Films, Séries/<Série>/Saison N ou Sagas/<Saga>, à la racine de son dossier de bibliothèque.
+function sortPlan(sagaOf) {
+  const plan = [], taken = new Set(films.map(f => f.path.toLowerCase()));
+  for (const f of films) {
+    const root = rootOf(f.path); if (!root) continue;
+    const fc = folderCat(f.path);
+    const sagaName = !f.ep ? SAFE_NAME(f.saga || (sagaOf && typeof sagaOf[f.path] === 'string' ? sagaOf[f.path] : '')) : '';
+    let dir, label;
+    if (f.ep) {
+      if (fc && fc.cat === 'serie') continue;
+      const show = SAFE_NAME(f.ep.name); if (!show) continue;
+      dir = path.join(root, CAT_DIR.serie, show, 'Saison ' + (f.ep.s || 1)); label = CAT_DIR.serie + ' / ' + show + ' / Saison ' + (f.ep.s || 1);
+    } else if (sagaName) {
+      if (fc && fc.cat === 'saga' && noAccent(fc.sub[0]) === noAccent(sagaName)) continue;
+      dir = path.join(root, CAT_DIR.saga, sagaName); label = CAT_DIR.saga + ' / ' + sagaName;
+    } else {
+      if (fc && (fc.cat === 'film' || fc.cat === 'saga')) continue;
+      dir = path.join(root, CAT_DIR.film); label = CAT_DIR.film;
+    }
+    const from = f.path, srcDir = path.dirname(from), ext = path.extname(from), stem = path.basename(from, ext);
+    if (srcDir.toLowerCase() === dir.toLowerCase()) continue;
+    const to = path.join(dir, path.basename(from));
+    if (taken.has(to.toLowerCase()) || fs.existsSync(to)) continue; // un fichier du même nom est déjà là : on ne touche à rien
+    taken.add(to.toLowerCase());
+    const side = (f.extSubs || []).map(x => x.path), pf = f.poster ? f.poster.replace(/\?v=\d+$/, '') : '';
+    if (pf && path.basename(pf, path.extname(pf)) === stem) side.push(pf);
+    const subs = [];
+    for (const sp of side) { if (path.dirname(sp).toLowerCase() !== srcDir.toLowerCase()) continue; const t2 = path.join(dir, path.basename(sp)); if (!fs.existsSync(t2)) subs.push({ from: sp, to: t2 }); }
+    plan.push({ id: f.id, from, to, name: f.name, label, kind: f.ep ? 'serie' : sagaName ? 'saga' : 'film', subs });
+  }
+  return plan;
+}
+// supprime les dossiers laissés vides par un rangement (jamais un dossier de bibliothèque, jamais un dossier non vide)
+async function pruneEmpty(dirs) {
+  const roots = new Set(getDirs().map(d => d.toLowerCase().replace(/[\\/]+$/, '')));
+  for (let dir of [...new Set(dirs)].sort((a, b) => b.length - a.length)) {
+    for (let i = 0; i < 4; i++) {
+      if (roots.has(dir.toLowerCase()) || !rootOf(path.join(dir, 'x'))) break;
+      try { if ((await fsp.readdir(dir)).length) break; await fsp.rmdir(dir); } catch (e) { break; }
+      dir = path.dirname(dir);
+    }
+  }
+}
 async function renameDo(pairs) {
   const done = [];
   for (const x of pairs) {
     try {
       if (!fs.existsSync(x.from) || fs.existsSync(x.to)) continue;
+      await fsp.mkdir(path.dirname(x.to), { recursive: true });
       await fsp.rename(x.from, x.to);
       const subs = [];
       for (const s of x.subs || []) { try { if (fs.existsSync(s.from) && !fs.existsSync(s.to)) { await fsp.rename(s.from, s.to); subs.push(s); } } catch (e) {} }
@@ -1361,12 +1444,24 @@ ipcMain.handle('rename-apply', async (_e, ids) => {
   await scan();
   return { n: done.length, map };
 });
+ipcMain.handle('sort-plan', async (_e, sagaOf) => { await scan(); return sortPlan(sagaOf || {}).map(x => ({ id: x.id, name: x.name, label: x.label, kind: x.kind, subs: x.subs.length })); });
+ipcMain.handle('sort-apply', async (_e, ids, sagaOf) => {
+  const want = new Set(Array.isArray(ids) ? ids : []);
+  const done = await renameDo(sortPlan(sagaOf || {}).filter(x => want.has(x.id)));
+  if (!done.length) return { n: 0, map: [] };
+  const map = migratePaths(done);
+  const st = renameStack(); st.push({ at: Date.now(), pairs: done, sort: true }); renameSave(st);
+  await pruneEmpty(done.map(x => path.dirname(x.from)));
+  await scan();
+  return { n: done.length, map };
+});
 ipcMain.handle('rename-last', () => { const l = renameStack().slice(-1)[0]; return l ? { at: l.at, n: l.pairs.length } : null; });
 ipcMain.handle('rename-undo', async () => {
   const st = renameStack(), last = st.pop(); if (!last) return { n: 0, map: [] };
   const back = last.pairs.map(x => ({ from: x.to, to: x.from, subs: (x.subs || []).map(s => ({ from: s.to, to: s.from })) }));
   const done = await renameDo(back);
   const map = done.length ? migratePaths(done) : [];
+  if (last.sort) await pruneEmpty(done.map(x => path.dirname(x.from)));
   renameSave(st); await scan();
   return { n: done.length, map };
 });

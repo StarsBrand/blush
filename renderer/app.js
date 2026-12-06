@@ -122,7 +122,9 @@ const epMeta = f => { const m = metas[f.path]; return m && m.episode ? m : null;
 const showMeta = key => { const m = showMetas[key]; return m && m.tmdbId ? m : null; };
 const T = f => f.ep ? (showMeta(f.ep.key) ? showMeta(f.ep.key).title : f.ep.name) : (meta(f) ? meta(f).title : f.ptitle);
 const Y = f => { const m = meta(f); return (m && m.year) || f.pyear; };
-const epTitle = f => { const m = epMeta(f); return m && m.name ? m.name : 'Épisode ' + f.ep.e; };
+const epTitle = f => { const m = epMeta(f); return m && m.name ? m.name : f.ep.title || 'Épisode ' + f.ep.e; };
+// nom d'une saison : celui de son dossier quand la série est rangée à la main (Partie 3 - …), sinon « Saison N »
+const seasonName = (key, n) => { const f = films.find(x => x.ep && x.ep.key === key && x.ep.s === n && x.ep.sname); return f ? f.ep.sname : 'Saison ' + n; };
 const keyOf = f => f.ep ? 's:' + f.ep.key : 'f:' + f.path;
 function cardImg(f) {
   const m = meta(f), em = epMeta(f);
@@ -808,7 +810,7 @@ function openShow(key, season) {
     privBlock(k) +
     reviewBlock(k, 'cette série') +
     sessForm(k) +
-    '<div class="seasons">' + seasons.map(n => '<button data-season="' + n + '" data-skey="' + esc(key) + '" aria-pressed="' + (n === cs) + '">Saison ' + n + '</button>').join('') + '</div>' + seenBtns(s, cs) +
+    '<div class="seasons">' + seasons.map(n => '<button data-season="' + n + '" data-skey="' + esc(key) + '" aria-pressed="' + (n === cs) + '">' + esc(seasonName(key, n)) + '</button>').join('') + '</div>' + seenBtns(s, cs) +
     '<div class="eps">' + s.eps.filter(e => e.ep.s === cs).map(e => {
       const em = epMeta(e), pp = pct(e);
       return '<button class="ep' + spoilCls(e) + '" data-play="' + esc(e.id) + '"><span class="en">' + e.ep.e + '</span>' + art(e, (pp ? '<span class="prog"><i style="width:' + pp.toFixed(1) + '%"></i></span>' : '') + (D.watched[e.path] ? '<span class="seen">Vu</span>' : ''), undefined, 'epart') +

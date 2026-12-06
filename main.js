@@ -526,27 +526,39 @@ function folderCat(file) {
   return null;
 }
 const showKeyOf = n => noAccent(n).replace(/[^a-z0-9]+/g, ' ').trim();
+const SEASON_RE = /(?:saison|season|partie|part|chapitre|chapter|module|volume|vol|tome|livre|^s)[\s._-]*0*(\d{1,3})(?!\d)/i;
+const cleanTitle = n => String(n).replace(/\.[^.]+$/, '').replace(/[_ ]?(full[- ]?hd|hd|4k|1080p|720p)$/i, '').replace(/^\s*\d{1,3}\s*[.)\-_:]\s*/, '').replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim();
 function applyFolders(list) {
-  const loose = new Map(); // épisodes sans numéro lisible : numérotés par ordre de nom dans leur saison
+  const groups = new Map(); // série|saison -> épisodes rangés par dossier
+  const unnumbered = new Map(); // série -> dossiers de saison sans numéro (placés après les saisons numérotées)
   for (const f of list) {
     const fc = folderCat(f.path); if (!fc) continue;
     if (fc.cat === 'film') { f.ep = null; f.cat = 'film'; continue; }
     if (fc.cat === 'saga') { f.ep = null; f.cat = 'saga'; if (fc.sub[0]) f.saga = fc.sub[0].replace(/[._]+/g, ' ').trim(); continue; }
     f.cat = 'serie';
     const base = f.name.replace(/\.[^.]+$/, '');
-    const seasonDir = fc.sub.slice(1).map(x => /(?:saison|season|^s)\s*0*(\d{1,2})\b/i.exec(x)).find(Boolean);
     const name = (fc.sub[0] || (f.ep && f.ep.name) || parseName(f.name).title || base).replace(/[._]+/g, ' ').trim();
     const show = { name: name.charAt(0).toUpperCase() + name.slice(1), key: showKeyOf(name) || 'serie' };
-    if (f.ep) { f.ep = { ...f.ep, ...show }; continue; }
-    const s = seasonDir ? parseInt(seasonDir[1], 10) : 1;
+    if (f.ep) { f.ep = { ...f.ep, ...show }; continue; } // nom du type S01E02 : on garde ses numéros
+    const sdir = fc.sub[1] || '';
+    const sm = SEASON_RE.exec(noAccent(sdir));
     const m = /(?:^|[\s._\-\[(])(?:e|ep|episode|épisode)[\s._-]*0*(\d{1,3})(?!\d)/i.exec(base) || /^\s*0*(\d{1,3})(?=[\s._\-)\]]|$)/.exec(base) || /[\s._]-[\s._]*0*(\d{1,3})(?=[\s._\-\[(]|$)/.exec(base);
-    f.ep = { ...show, s, e: m ? parseInt(m[1], 10) : 0 };
-    if (!m) { const k = show.key + '|' + s; if (!loose.has(k)) loose.set(k, []); loose.get(k).push(f); }
+    f.ep = { ...show, s: sm ? parseInt(sm[1], 10) : sdir ? -1 : 1, e: m ? parseInt(m[1], 10) : 0, title: cleanTitle(f.name) };
+    if (sdir) f.ep.sname = sdir.replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim();
+    f.ep.ord = fc.sub.slice(1).join('/') + '/' + f.name;
+    if (!sm && sdir) { if (!unnumbered.has(show.key)) unnumbered.set(show.key, new Set()); unnumbered.get(show.key).add(sdir); }
   }
-  for (const [k, l] of loose) {
-    const used = new Set(list.filter(f => f.ep && f.ep.e && f.ep.key + '|' + f.ep.s === k).map(f => f.ep.e));
-    let n = 1;
-    for (const f of l.sort((a, b) => a.name.localeCompare(b.name, 'fr', { numeric: true }))) { while (used.has(n)) n++; f.ep.e = n; used.add(n); }
+  for (const [key, dirs] of unnumbered) {
+    let max = 0; for (const f of list) if (f.ep && f.ep.key === key && f.ep.s > max) max = f.ep.s;
+    const order = [...dirs].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }));
+    for (const f of list) if (f.ep && f.ep.key === key && f.ep.s === -1) f.ep.s = max + 1 + order.indexOf(folderCat(f.path).sub[1]);
+  }
+  for (const f of list) if (f.cat === 'serie' && f.ep && f.ep.ord) { const k = f.ep.key + '|' + f.ep.s; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }
+  for (const l of groups.values()) {
+    // numéros absents ou en double dans la saison : on renumérote dans l'ordre des dossiers puis des noms
+    const nums = l.map(f => f.ep.e), bad = nums.some(n => !n) || new Set(nums).size !== nums.length;
+    if (bad) l.sort((a, b) => a.ep.ord.localeCompare(b.ep.ord, 'fr', { numeric: true })).forEach((f, i) => { f.ep.e = i + 1; });
+    for (const f of l) delete f.ep.ord;
   }
 }
 async function scan() {

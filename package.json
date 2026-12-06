@@ -1,6 +1,6 @@
 {
   "name": "blush",
-  "version": "3.17.0",
+  "version": "3.17.1",
   "description": "Ta bibliothèque de films perso",
   "main": "main.js",
   "scripts": {
@@ -64,5 +64,5 @@
     "multicast-dns": "^7.2.5",
     "qrcode-generator": "^1.4.4"
   },
-  "releaseNotes": "Dossiers Films, Séries et Sagas : ce qui est dans « Films » s'affiche comme un film, dans « Séries » comme une série, dans « Sagas / Nom » comme une saga. Nouveau bouton « Ranger en dossiers Films, Séries, Sagas » (Réglages, Entretien de la bibliothèque) : il déplace tes fichiers au bon endroit avec aperçu, et s'annule en un clic."
+  "releaseNotes": "Formations et séries rangées à la main : dans « Séries », les sous-dossiers « Partie 3 », « Module 2 », « Chapitre 1 »… deviennent des saisons affichées sous leur vrai nom, et les vidéos prennent le titre de leur fichier."
 }

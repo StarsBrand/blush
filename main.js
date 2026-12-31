@@ -22,6 +22,7 @@ const TEXT_SUBS = ['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'];
 const LAN_PORT = 8686;
 
 const isWin = process.platform === 'win32';
+const TV_APK = 'https://github.com/StarsBrand/blush/releases/download/tv/Blush-TV.apk';
 const BIN = app.isPackaged ? path.join(process.resourcesPath, 'bin') : null;
 const FFMPEG = BIN ? path.join(BIN, isWin ? 'ffmpeg.exe' : 'ffmpeg') : 'ffmpeg';
 const FFPROBE = BIN ? path.join(BIN, isWin ? 'ffprobe.exe' : 'ffprobe') : 'ffprobe';
@@ -1867,6 +1868,9 @@ function lanHandler(req, res) {
   };
   const from = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
   const local = from === '127.0.0.1' || from === '::1';
+  // Appli télé : elle cherche le PC sur le réseau avec /blush-ping, et /tv mène au fichier d'installation
+  if (!local && config.lan && u.pathname === '/blush-ping') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }); return res.end(JSON.stringify({ app: 'blush', name: String(os.hostname() || 'PC').replace(/["\\]/g, '').slice(0, 40), version: app.getVersion() })); }
+  if (!local && config.lan && (u.pathname === '/tv' || u.pathname === '/tv.apk')) { res.writeHead(302, { Location: TV_APK, 'Cache-Control': 'no-store' }); return res.end(); }
   // Requests arriving through the tunnel come from localhost and carry the Cloudflare Access token: anything else from localhost is refused
   const ok = local ? (config.remote && !!req.headers['cf-access-jwt-assertion']) : (config.lan || (castState.allowed.has(from) && u.pathname.startsWith('/media/')));
   if (!ok) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(local ? 'Accès refusé : configure Cloudflare Access sur ce domaine.' : 'Accès refusé'); }

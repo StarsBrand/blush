@@ -937,3 +937,15 @@ body.touch .pb:hover{background:none}
 @media(prefers-reduced-motion:reduce){.ov.on .sheet,.ov.on .set{animation:none}.ptap.go{animation:none}}
 
 .btn.round[data-priv].on{background:var(--pink);color:#1a0610;border-color:transparent}
+
+/* Télé : matériel modeste, on coupe les effets coûteux et on garde tout lisible à 3 mètres */
+body.tv *,body.tv *::before,body.tv *::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+body.tv .top{background:var(--bg)}
+body.tv .ov{background:#0e0a0df2}
+body.tv .pmenu{background:#1b1217}
+body.tv .card{transition:none}
+body.tv .pctl .pb:focus,body.tv .pm:focus{background:var(--pink);color:#1a0610}
+body.tv .seek:focus{outline-offset:8px}
+body.tv #pVol,body.tv #pPip,body.tv #pMark,body.tv #pCast,body.tv .pminibtn{display:none!important}
+body.tv .pb.wide{white-space:nowrap;width:auto}
+body.tv #fx,body.tv .fx{display:none!important}

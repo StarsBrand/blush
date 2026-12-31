@@ -1,0 +1,37 @@
+plugins { id 'com.android.application' }
+
+def ver = (project.findProperty('appVersion') ?: '1.0.0').toString()
+def parts = ver.tokenize('.').collect { (it.replaceAll('[^0-9]', '') ?: '0').toInteger() }
+while (parts.size() < 3) parts << 0
+
+android {
+    namespace 'fr.evern.blushtv'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'fr.evern.blushtv'
+        minSdk 22
+        targetSdk 34
+        versionCode parts[0] * 10000 + parts[1] * 100 + parts[2]
+        versionName ver
+    }
+    signingConfigs {
+        // Clé dédiée à cette appli installée à la main (hors Play Store) : elle sert seulement à ce que les mises à jour s'installent par-dessus l'ancienne version.
+        release {
+            storeFile file('../blush-tv.jks')
+            storePassword 'blushtv'
+            keyAlias 'blushtv'
+            keyPassword 'blushtv'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint { abortOnError false; checkReleaseBuilds false }
+}

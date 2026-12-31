@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blush</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0e0a0d;color:#f6eef2;font-family:sans-serif}
+body{display:flex;align-items:center;justify-content:center}
+main{width:min(880px,86vw)}
+h1{font-size:56px;margin:0 0 6px;color:#ff7eb6;letter-spacing:-1px}
+p{font-size:22px;line-height:1.45;color:#c9b9c1;margin:0 0 22px}
+#msg{color:#f6eef2}
+.list{display:flex;flex-direction:column;gap:14px;margin:0 0 26px}
+button,input{font:inherit;font-size:24px;border-radius:16px;border:3px solid transparent;outline:0}
+button{background:#2a1c24;color:#f6eef2;padding:18px 26px;text-align:left;cursor:pointer}
+button.pri{background:#ff7eb6;color:#1a0610;font-weight:700}
+button small{display:block;font-size:18px;opacity:.7;margin-top:4px}
+button:focus,input:focus{border-color:#fff;transform:scale(1.02)}
+.row{display:flex;gap:14px;flex-wrap:wrap}
+input{flex:1;min-width:300px;background:#1b1217;color:#f6eef2;padding:18px 22px;border-color:#3a2a33}
+.help{font-size:19px;color:#9d8c95;margin-top:26px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Blush</h1>
+  <p id="msg">Recherche de ton PC sur le réseau…</p>
+  <div class="list" id="list"></div>
+  <div class="row">
+    <button id="again" class="pri">Rechercher à nouveau</button>
+    <button id="retry" hidden>Réessayer le PC enregistré</button>
+    <button id="manual">Saisir l’adresse à la main</button>
+  </div>
+  <div class="row" id="manualBox" hidden style="margin-top:18px">
+    <input id="addr" inputmode="decimal" placeholder="Adresse du PC, ex. 192.168.1.20" autocomplete="off">
+    <button id="go" class="pri">Se connecter</button>
+  </div>
+  <p class="help">Sur le PC : Blush doit être ouvert, avec « Regarder sur le réseau local » activé dans les réglages. La télé et le PC doivent être sur la même box.</p>
+</main>
+<script>
+var B = window.BlushTV, list = document.getElementById('list'), msg = document.getElementById('msg'), seen = {};
+var why = location.hash.slice(1);
+function add(pc) {
+  if (seen[pc.url]) return; seen[pc.url] = 1;
+  var b = document.createElement('button');
+  b.className = 'pri';
+  b.textContent = pc.name;
+  var s = document.createElement('small'); s.textContent = pc.ip; b.appendChild(s);
+  b.onclick = function () { msg.textContent = 'Connexion à ' + pc.name + '…'; B.connect(pc.url); };
+  list.appendChild(b);
+  if (list.children.length === 1) b.focus();
+}
+window.onScanFound = add;
+window.onScanDone = function (all, noNet) {
+  for (var i = 0; i < all.length; i++) add(all[i]);
+  if (noNet) msg.textContent = 'La télé n’est connectée à aucun réseau. Vérifie le Wi-Fi puis relance la recherche.';
+  else if (!list.children.length) msg.textContent = 'Aucun PC avec Blush trouvé. Vérifie que Blush est ouvert sur le PC et que le partage réseau est activé.';
+  else if (list.children.length === 1 && why === 'first') { msg.textContent = 'PC trouvé, connexion…'; B.connect(all[0].url); }
+  else msg.textContent = 'Choisis ton PC :';
+  if (!list.children.length) document.getElementById('again').focus();
+};
+window.onConnectFail = function () { msg.textContent = 'Impossible de joindre ce PC. Vérifie l’adresse et que Blush est ouvert.'; };
+function scan() { list.innerHTML = ''; seen = {}; msg.textContent = 'Recherche de ton PC sur le réseau…'; B.scan(); }
+document.getElementById('again').onclick = scan;
+document.getElementById('manual').onclick = function () { document.getElementById('manualBox').hidden = false; document.getElementById('addr').focus(); };
+document.getElementById('go').onclick = function () { var v = document.getElementById('addr').value; if (v) { msg.textContent = 'Connexion…'; B.connect(v); } };
+document.getElementById('addr').addEventListener('keydown', function (e) { if (e.key === 'Enter') document.getElementById('go').click(); });
+if (B) {
+  if (why === 'offline' && B.saved()) {
+    msg.textContent = 'Ton PC ne répond pas. Il est peut-être éteint, ou Blush est fermé.';
+    var r = document.getElementById('retry'); r.hidden = false; r.onclick = function () { B.retry(); }; r.focus();
+    B.scan();
+  } else scan();
+} else msg.textContent = 'Cet écran ne fonctionne que dans l’appli Blush pour télé.';
+</script>
+</body>
+</html>

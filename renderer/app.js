@@ -2456,6 +2456,7 @@ function paintLan(on, url) {
   $('#lanBox').hidden = !on || !url;
   if (on && url) {
     $('#lanUrl').textContent = url;
+    const tvu = $('#lanTv'); if (tvu) tvu.textContent = url.replace(/\/+$/, '') + '/tv';
     try { const qr = window.qrcode(0, 'M'); qr.addData(url); qr.make(); $('#qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch (e) { $('#qr').innerHTML = ''; }
   }
 }
@@ -2499,9 +2500,23 @@ async function showNotes() {
 // TV mode: big UI and arrow-key navigation (27)
 // =====================================================================
 function tvMode() {
-  const auto = /SmartTV|SMART-TV|Tizen|Web0S|webOS|AFT[A-Z]|CrKey|BRAVIA|Android TV|GoogleTV|HbbTV/i.test(navigator.userAgent);
+  const auto = /BlushTV|SmartTV|SMART-TV|Tizen|Web0S|webOS|AFT[A-Z]|CrKey|BRAVIA|Android TV|GoogleTV|HbbTV/i.test(navigator.userAgent);
   document.body.classList.toggle('tv', store.get('tv', auto));
 }
+// Appli télé : la touche Retour de la télécommande. Renvoie true si quelque chose a été fermé, false si on est déjà à l'accueil (l'appli propose alors de quitter).
+const IN_TV_APP = /BlushTV/.test(navigator.userAgent);
+// la télé affiche 960 points de large par défaut : on dessine l'interface sur 1280 pour qu'elle respire
+if (IN_TV_APP) { const mv = document.querySelector('meta[name=viewport]'); if (mv) mv.setAttribute('content', 'width=1280'); }
+window.__blushBack = () => {
+  if (!P.el.hidden && !P.el.classList.contains('mini')) { if ($$('.pmenu').some(m => !m.hidden)) $$('.pmenu').forEach(m => { m.hidden = true; }); else closePlayer(); return true; }
+  if ($$('.ov').some(o => o.classList.contains('on') && o.id !== 'lock' && o.id !== 'profEdit')) { closeAll(); return true; }
+  if (!$('#remote').hidden) { $('#remote').hidden = true; return true; }
+  if (document.activeElement && document.activeElement.id === 'q' && $('#q').value) { $('#q').value = ''; query = ''; render(); return true; }
+  if (!$('#who').hidden) return false;
+  if (view !== 'home') { setView('home'); return true; }
+  if (window.scrollY > 40) { window.scrollTo({ top: 0, behavior: 'smooth' }); focusFix(); return true; }
+  return false;
+};
 function focusables() { return $$('button, a[href], input, select, textarea, [tabindex="0"]').filter(el => el.offsetParent !== null && !el.disabled && !el.closest('[hidden]') && el.getBoundingClientRect().width > 0); }
 function scopeEls() {
   const modal = $$('.ov.on').pop() || (!$('#who').hidden && $('#who')) || (!$('#player').hidden && $('#player')) || (!$('#remote').hidden && $('#remote'));
@@ -3486,8 +3501,13 @@ document.addEventListener('keydown', e => {
     const k = e.key;
     const tv = document.body.classList.contains('tv');
     if (!$('#keys').hidden && (k === 'Escape' || k === '?')) { $('#keys').hidden = true; return; }
-    if (tv && P.el.classList.contains('idle') === false && ['ArrowUp', 'ArrowDown'].includes(k) && document.activeElement && P.el.contains(document.activeElement) && document.activeElement !== P.v) { if (moveFocus(k)) { e.preventDefault(); wake(); return; } }
-    if (k === ' ' || k === 'k' || k === 'MediaPlayPause') { e.preventDefault(); toggle(); }
+    // télé : tant que les commandes sont affichées et qu'un bouton est sélectionné, les flèches passent d'un bouton à l'autre ; flèche haut tout en haut rend la main à l'avance et au recul
+    if (tv && P.el.classList.contains('idle') === false && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k) && document.activeElement && P.el.contains(document.activeElement) && document.activeElement !== P.v) {
+      e.preventDefault(); wake();
+      if (!moveFocus(k) && k === 'ArrowUp') document.activeElement.blur();
+      return;
+    }
+    if (k === ' ' || k === 'k' || k === 'MediaPlayPause' || (tv && k === 'Enter' && (!document.activeElement || document.activeElement === document.body || document.activeElement === P.v || !P.el.contains(document.activeElement) || P.el.classList.contains('idle')))) { e.preventDefault(); toggle(); wake(); }
     else if (k === 'ArrowLeft' || k === 'MediaRewind') { e.preventDefault(); seekTo(cur() - 10); }
     else if (k === 'ArrowRight' || k === 'MediaFastForward') { e.preventDefault(); seekTo(cur() + 10); }
     else if (k === 'ArrowUp') { e.preventDefault(); if (tv) { wake(); $('#pPlay').focus(); return; } P.v.muted = false; P.v.volume = Math.min(1, P.v.volume + 0.1); }
@@ -3524,6 +3544,12 @@ $('#openSet').addEventListener('click', openSettings);
 async function boot() {
   paintButtons();
   tvMode();
+  if (IN_TV_APP && window.BlushTV) {
+    const h = document.createElement('div');
+    h.innerHTML = '<h4>Appli télé</h4><p class="meta">Blush pour télé ' + esc(String(window.BlushTV.version ? window.BlushTV.version() : '')) + ', connecté à ' + esc(location.host) + '.</p><div class="acts"><button class="btn sec" id="tvReset">Changer de PC</button><button class="btn sec" id="tvQuit">Quitter Blush</button></div>';
+    const set = $('#settings .set') || $('.set');
+    if (set) { set.appendChild(h); $('#tvReset').onclick = () => window.BlushTV.reset(); $('#tvQuit').onclick = () => window.BlushTV.quit(); }
+  }
   if (!api) { banner('Ouvre Blush depuis l’application.'); return; }
   if (desk) {
     desk.on('library-changed', () => scan());
